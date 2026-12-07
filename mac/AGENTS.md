@@ -40,7 +40,7 @@ scripts/verify-app.sh             对真实应用做回归：接收端、到达�
 scripts/mock-peer.py              假对端，记录收到的请求，用来验证发送与重试
 scripts/window-id.swift          列出某个应用的窗口编号，供截图用
 scripts/notice-state.swift        判断到达提示条此刻在不在屏上，屏幕锁着时输出 locked
-scripts/make-icon.swift           生成图标
+scripts/make-icon.swift           生成图标，底色和图形与 Android 的启动图标是同一份
 ```
 
 ## 命令
@@ -98,6 +98,8 @@ zsh mac/scripts/verify-app.sh                  # 真实应用回归，38 项；�
 - `sort`、`sorted` 要写成 `sort(by:)` 带标签的形式。
 - 编译失败的输出里有一整行 `swift-frontend -frontend -c …`，几万个字符。看输出时用 `grep -v 'swift-frontend -frontend'` 滤掉，否则一轮就把上下文占满。
 - AppKit 的一些写法也和旧资料不同。`NSSound(named: "Pop")` 是初始化方法。`Host.current().localizedName` 带 `ized`。`UnevenRoundedRectangle` 的参数标签带 `Radius` 后缀。
+- `NSBezierPath` 关闭子路径是 `close()`。`transform(using:)` 收的是 Foundation 的 `AffineTransform(m11:m12:m21:m22:tX:tY:)`，不是 `NSAffineTransform`。Swift 的正则字面量跟在参数标签后面会被当成除号，写成 `#/…/#`。
+- 图标脚本跑成功不代表画对了，图要打开看。2026-12-07 纵向平移量的符号写反，图形画到了右下角，脚本照常退出。要一份独立渲染的结果做比对，用 `qlmanage -t -s 1024 -o <目录> <svg>`；`magick x.svg x.png` 会把弧线画成折线，不能当基准。
 - `NSHostingView` 换了 `rootView` 之后马上读 `fittingSize`，拿到的是上一份内容的尺寸。内容每次都变的面板，每次新建一个承载视图。`fittingSize` 是 `NSHostingView` 上的，`sizeThatFits(in:)` 只有 `NSHostingController` 才有。
 - 锁屏时窗口服务器不反映窗口的变化。新窗口的放大动画停在第一帧，`orderOut` 要等这个进程下一次窗口操作才生效。`CGSessionCopyCurrentDictionary()` 里 `CGSSessionScreenIsLocked` 为真时，界面只能验证到应用内的状态（`window.isVisible`），`System Events` 这时也列不出任何应用的窗口，`screencapture` 同样失败。解锁后再做界面验证。
 
