@@ -1,0 +1,380 @@
+package dev.local.remotesync
+
+import dev.local.remotesync.data.FileMeta
+import dev.local.remotesync.data.InfoResponse
+import dev.local.remotesync.data.LocalConfig
+import dev.local.remotesync.data.Message
+import dev.local.remotesync.data.MessageDirection
+import dev.local.remotesync.data.MessageKind
+import dev.local.remotesync.data.MessageState
+import dev.local.remotesync.data.PairRequest
+import dev.local.remotesync.data.PairResponse
+import dev.local.remotesync.data.Peer
+import dev.local.remotesync.data.ErrorResponse
+import dev.local.remotesync.data.TextPayload
+import dev.local.remotesync.data.Tokens
+import dev.local.remotesync.data.Wire
+import dev.local.remotesync.data.newId
+import dev.local.remotesync.net.PeerClient
+import dev.local.remotesync.net.Router
+import dev.local.remotesync.net.Sender
+import dev.local.remotesync.net.SenderError
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.util.Collections
+
+/** 真实的 Ktor 服务端加真实的 HttpURLConnection 客户端，在回环上走全链路。与 Mac 端 IntegrationTests.swift 对应 */
+class EndToEndTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+    }
+
+    private fun senderOf(h: Harness) = Sender(h.peers, h.messages, h.paths, scope)
+
+    @Test
+    fun pairingThenTextThenFileOverLoopback() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val a = host.startServer()
+            val port = a.port!!
+
+            // 乙发起配对，甲的确认框弹出后用户点同意
+            val configB = LocalConfig("乙", 1, Tokens.generate())
+            val pairing = async { PeerClient.pair("127.0.0.1", port, configB) }
+            waitUntil { host.pairing.pending.value != null }
+            assertEquals("乙", host.pairing.pending.value?.request?.deviceName)
+            host.pairing.resolve(true)
+            val accepted = pairing.await()
+            assertEquals(PairResponse("甲", port, host.config.config.token), accepted)
+
+            val clientB = PeerClient(Peer(newId(), "甲", "127.0.0.1", port, accepted.token))
+            val text = TextPayload(newId(), "text", "来自乙的问候", 1)
+            val receipt = clientB.sendText(text)
+            val receivedText = host.messages.received(text.id)!!
+            assertEquals(receipt, receivedText.receipt)
+            assertEquals("来自乙的问候", receivedText.text)
+
+            val fileURL = File(host.root, "年度 报告.pdf")
+            val bytes = ByteArray(300_000) { (it * 31 and 0xff).toByte() }
+            fileURL.writeBytes(bytes)
+            val progress = Collections.synchronizedList(ArrayList<Float>())
+            val meta = FileMeta(newId(), "file", "年度 报告.pdf", "application/pdf", bytes.size.toLong(), 1)
+            clientB.sendFile(meta, fileURL) { progress.add(it) }
+            val received = host.messages.received(meta.id)!!
+            assertEquals(MessageDirection.RECEIVED, received.direction)
+            assertEquals(bytes.size.toLong(), received.fileSize)
+            assertEquals("application/pdf", received.mimeType)
+            assertTrue(bytes.contentEquals(File(received.filePath!!).readBytes()))
+            assertEquals(1f, progress.last())
+            assertEquals(progress.sorted(), progress.toList())
+
+            // 甲 → 乙：甲按配对时记下的地址回信，乙没有在听，失败原因要能看懂
+            val peerB = host.peers.peers.value.first()
+            assertEquals(1, peerB.port)
+            senderOf(host).sendText("回信", peerB.id)
+            val reply = host.messages.all.first { it.direction == MessageDirection.SENT }
+            waitUntil { settled(host.messages, reply.id) }
+            assertEquals("无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线", host.messages.sent(reply.id)!!.error)
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
+    @Test
+    fun bothSidesRunServersAndExchange() = runBlocking {
+        val hostA = Harness("甲")
+        val hostB = Harness("乙")
+        try {
+            val a = hostA.startServer()
+            val b = hostB.startServer()
+            // 乙那边的确认框由脚本替用户点同意
+            hostB.receiver.pairApprover = ScriptedApprover(true)
+
+            val accepted = PeerClient.pair("127.0.0.1", b.port!!, hostA.config.config)
+            assertEquals(b.port, accepted.port)
+            val peerB = hostA.peers.upsert(Peer(newId(), "乙", "127.0.0.1", b.port!!, accepted.token))
+            assertEquals("甲", hostB.peers.peerByAddress("127.0.0.1")?.name)
+            assertEquals(a.port!!, hostB.peers.peers.value[0].port)
+
+            senderOf(hostA).sendText("你好乙", peerB.id)
+            val question = hostA.messages.messages(peerB.id).last()
+            waitUntil { settled(hostA.messages, question.id) }
+            assertEquals(MessageState.DELIVERED, hostA.messages.sent(question.id)!!.state)
+            assertEquals(listOf("你好乙"), hostB.messages.all.map { it.text })
+
+            val peerA = hostB.peers.peers.value.first()
+            senderOf(hostB).sendText("你好甲", peerA.id)
+            waitUntil { hostA.messages.all.size == 2 }
+            waitUntil { hostB.messages.all.filter { it.direction == MessageDirection.SENT }.all { settled(hostB.messages, it.id) } }
+            assertEquals("你好甲", hostA.messages.all.last().text)
+            assertEquals(MessageDirection.RECEIVED, hostA.messages.all.last().direction)
+        } finally {
+            hostA.stop()
+            hostB.stop()
+            hostA.cleanup()
+            hostB.cleanup()
+        }
+    }
+
+    @Test
+    fun senderTrimsRecordsStatesAndExplainsRejection() = runBlocking {
+        val host = Harness("甲")
+        val sideB = Harness("乙")
+        try {
+            val a = host.startServer()
+            host.receiver.pairApprover = ScriptedApprover(true)
+            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, Tokens.generate()))
+
+            val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", a.port!!, accepted.token))
+            val senderB = senderOf(sideB)
+
+            assertTrue(senderB.sendText("  带空白  ", peerA.id))
+            val sent = sideB.messages.all.first()
+            assertEquals("带空白", sent.text)
+            assertEquals(MessageState.QUEUED, sent.state)
+            waitUntil { settled(sideB.messages, sent.id) }
+            assertEquals(MessageState.DELIVERED, sideB.messages.sent(sent.id)!!.state)
+            assertEquals(listOf("带空白"), host.messages.all.map { it.text })
+
+            sideB.peers.update(peerA.copy(token = Tokens.generate()))
+            senderB.sendText("冒充", peerA.id)
+            val rejected = sideB.messages.all.first { it.text == "冒充" }
+            waitUntil { settled(sideB.messages, rejected.id) }
+            assertEquals("配对已失效，请重新配对", sideB.messages.sent(rejected.id)!!.error)
+            assertEquals(1, host.messages.all.size)
+
+            assertThrows(SenderError.FolderUnsupported::class.java) {
+                runBlocking { senderB.sendFile(sideB.root, "文件夹", "application/octet-stream", peerA.id) }
+            }
+            assertFalse(senderB.sendText("   \n ", peerA.id))
+            assertThrows(SenderError.UnknownPeer::class.java) { runBlocking { senderB.sendText("给陌生人", newId()) } }
+            assertEquals(2, sideB.messages.all.size)
+        } finally {
+            host.stop()
+            host.cleanup()
+            sideB.cleanup()
+        }
+    }
+
+    @Test
+    fun sendingAFileMovesItIntoTheOutgoingFolder() = runBlocking {
+        val host = Harness("甲")
+        val sideB = Harness("乙")
+        try {
+            val a = host.startServer()
+            host.receiver.pairApprover = ScriptedApprover(true)
+            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, Tokens.generate()))
+            val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", a.port!!, accepted.token))
+
+            // 与界面挑文件的流程一致：先拷成 UUID 名的暂存文件，原来的名字单独带着
+            val picked = File(sideB.root, "pending/${newId()}").apply { parentFile.mkdirs(); writeBytes(byteArrayOf(1, 2, 3, 4, 5)) }
+            val message = senderOf(sideB).sendFile(picked, "照片: 终版.jpg", "image/jpeg", peerA.id)
+            assertFalse(picked.exists())
+            assertEquals("照片: 终版.jpg", message.fileName)
+            assertTrue(message.filePath!!.startsWith(sideB.paths.outgoingDirectory.path))
+            waitUntil { settled(sideB.messages, message.id) }
+            assertEquals(MessageState.DELIVERED, sideB.messages.sent(message.id)!!.state)
+
+            val received = host.messages.received(message.id)!!
+            assertEquals("照片: 终版.jpg", received.fileName)
+            assertEquals("image/jpeg", received.mimeType)
+            assertTrue(received.isImage)
+            assertTrue(byteArrayOf(1, 2, 3, 4, 5).contentEquals(File(received.filePath!!).readBytes()))
+            assertEquals("照片_ 终版.jpg", File(received.filePath!!).name)
+
+            // 原文件被删后再重发，原因要说「找不到文件」，不能报成连不上对方
+            File(message.filePath!!).delete()
+            File(sideB.paths.outgoingDirectory, message.id).deleteRecursively()
+            sideB.messages.update(sideB.messages.sent(message.id)!!.copy(state = MessageState.FAILED, error = "旧原因"))
+            senderOf(sideB).retry(message.id)
+            waitUntil { sideB.messages.sent(message.id)!!.state == MessageState.FAILED }
+            assertEquals("找不到要发送的文件，它可能已被移走或删除", sideB.messages.sent(message.id)!!.error)
+        } finally {
+            host.stop()
+            host.cleanup()
+            sideB.cleanup()
+        }
+    }
+
+    @Test
+    fun purgingDeliveredCopiesKeepsWhatIsStillNeeded() = runBlocking {
+        val host = Harness("甲")
+        val sideB = Harness("乙")
+        try {
+            val a = host.startServer()
+            host.receiver.pairApprover = ScriptedApprover(true)
+            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, Tokens.generate()))
+            val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", a.port!!, accepted.token))
+
+            fun picked(size: Int): File = File(sideB.root, "pending/${newId()}").apply { parentFile.mkdirs(); writeBytes(ByteArray(size)) }
+            val first = senderOf(sideB).sendFile(picked(5), "第一个.bin", "application/octet-stream", peerA.id)
+            val second = senderOf(sideB).sendFile(picked(7), "第二个.bin", "application/octet-stream", peerA.id)
+            waitUntil { settled(sideB.messages, first.id) && settled(sideB.messages, second.id) }
+            assertEquals(MessageState.DELIVERED, sideB.messages.sent(first.id)!!.state)
+            assertEquals(MessageState.DELIVERED, sideB.messages.sent(second.id)!!.state)
+
+            // 还没送达的：FAILED 的消息和它的副本都要留着重试
+            val failedId = newId()
+            val failedDirectory = File(sideB.paths.outgoingDirectory, failedId)
+            failedDirectory.mkdirs()
+            val failedFile = File(failedDirectory, "没发出去.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            sideB.messages.append(
+                Message(
+                    failedId, peerA.id, MessageDirection.SENT, MessageKind.FILE,
+                    fileName = "没发出去.bin", filePath = failedFile.path, mimeType = "application/octet-stream",
+                    fileSize = 3, createdAt = 1, state = MessageState.FAILED,
+                )
+            )
+
+            // 库里没有消息的孤儿目录，清理时也要删
+            val orphanDirectory = File(sideB.paths.outgoingDirectory, newId())
+            orphanDirectory.mkdirs()
+            File(orphanDirectory, "孤儿.bin").writeBytes(byteArrayOf(1, 2, 3, 4))
+
+            val result = senderOf(sideB).purgeDeliveredCopies()
+            assertEquals(3, result.deleted)
+            assertEquals(16L, result.bytes)
+            assertTrue(failedFile.isFile)
+            assertFalse(File(sideB.paths.outgoingDirectory, first.id).exists())
+            assertFalse(File(sideB.paths.outgoingDirectory, second.id).exists())
+            assertFalse(orphanDirectory.exists())
+            assertEquals(listOf(failedId), sideB.paths.outgoingDirectory.listFiles()!!.map { it.name })
+            assertEquals(MessageState.DELIVERED, sideB.messages.sent(first.id)!!.state)
+            assertEquals(MessageState.DELIVERED, sideB.messages.sent(second.id)!!.state)
+
+            val again = senderOf(sideB).purgeDeliveredCopies()
+            assertEquals(0, again.deleted)
+        } finally {
+            host.stop()
+            host.cleanup()
+            sideB.cleanup()
+        }
+    }
+
+    @Test
+    fun retryResendsFailedMessage() = runBlocking {
+        val host = Harness("甲")
+        val sideB = Harness("乙")
+        try {
+            // 对端没上线时发一条，必然失败
+            val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", 1, Tokens.generate()))
+            val senderB = senderOf(sideB)
+            senderB.sendText("等等我", peerA.id)
+            val failed = sideB.messages.all.first()
+            waitUntil { settled(sideB.messages, failed.id) }
+            assertEquals(MessageState.FAILED, sideB.messages.sent(failed.id)!!.state)
+
+            host.receiver.pairApprover = ScriptedApprover(true)
+            val a = host.startServer()
+            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, Tokens.generate()))
+            sideB.peers.update(peerA.copy(port = a.port!!, token = accepted.token))
+            senderB.retry(failed.id)
+            waitUntil { settled(sideB.messages, failed.id) }
+            assertEquals(MessageState.DELIVERED, sideB.messages.sent(failed.id)!!.state)
+            assertEquals(listOf("等等我"), host.messages.all.map { it.text })
+        } finally {
+            host.stop()
+            host.cleanup()
+            sideB.cleanup()
+        }
+    }
+
+    @Test
+    fun interruptedMessagesAreRedeliveredAtLaunch() = runBlocking {
+        val hostA = Harness("甲")
+        val sideB = Harness("乙")
+        try {
+            val serverA = hostA.startServer()
+            val portA = serverA.port!!
+            hostA.receiver.pairApprover = ScriptedApprover(true)
+            val accepted = PeerClient.pair("127.0.0.1", portA, LocalConfig("乙", 1, Tokens.generate()))
+            val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", portA, accepted.token))
+
+            // 库里留着上次退出时的现场：两条没发完的、两条已有结果的、一条对端已被移除的
+            fun queued(text: String, createdAt: Long, state: MessageState, peerId: String = peerA.id) = Message(
+                newId(), peerId, MessageDirection.SENT, MessageKind.TEXT, text = text, createdAt = createdAt, state = state,
+            )
+            sideB.messages.append(queued("传到一半", 1, MessageState.SENDING))
+            sideB.messages.append(queued("还没轮到", 2, MessageState.QUEUED))
+            sideB.messages.append(queued("早发完了", 3, MessageState.DELIVERED))
+            sideB.messages.append(
+                Message(newId(), peerA.id, MessageDirection.SENT, MessageKind.TEXT, text = "早失败了", createdAt = 4, state = MessageState.FAILED, error = "旧原因")
+            )
+            val orphan = queued("对端没了", 5, MessageState.QUEUED, peerId = newId())
+            sideB.messages.append(orphan)
+
+            senderOf(sideB).requeueInterrupted()
+
+            for (message in sideB.messages.messages(peerA.id).take(2)) {
+                waitUntil { settled(sideB.messages, message.id) }
+                assertEquals(MessageState.DELIVERED, sideB.messages.sent(message.id)!!.state)
+            }
+            waitUntil { settled(sideB.messages, orphan.id) }
+            assertEquals("对端已被移除", sideB.messages.sent(orphan.id)!!.error)
+            assertEquals(listOf("传到一半", "还没轮到"), hostA.messages.all.sortedBy { it.createdAt }.map { it.text })
+            assertEquals(MessageState.DELIVERED, sideB.messages.all.first { it.text == "早发完了" }.state)
+            assertEquals("旧原因", sideB.messages.all.first { it.text == "早失败了" }.error)
+        } finally {
+            hostA.stop()
+            hostA.cleanup()
+            sideB.cleanup()
+        }
+    }
+
+    @Test
+    fun rawHTTPRequestsSeeTheProtocol() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val a = host.startServer()
+            val base = "http://127.0.0.1:${a.port}"
+            val token = host.config.config.token
+
+            assertEquals(401, http("GET", "$base${Router.infoPath}").status)
+            assertEquals("unauthorized", Wire.decode<ErrorResponse>(http("GET", "$base${Router.infoPath}").body).error)
+            val ok = http("GET", "$base${Router.infoPath}", mapOf("Authorization" to "Bearer $token"))
+            assertEquals(200, ok.status)
+            assertEquals(Wire.contentType, ok.headers["content-type"])
+            assertEquals(InfoResponse(deviceName = "甲", port = a.port!!), Wire.decode<InfoResponse>(ok.body))
+
+            // 配对不带令牌也能到业务层：没有确认框时回 409
+            host.receiver.pairApprover = null
+            val pending = http(
+                "POST", "$base${Router.pairPath}", mapOf("Content-Type" to Wire.contentType),
+                Wire.encode(PairRequest("乙", 1, Tokens.generate())),
+            )
+            assertEquals(409, pending.status)
+            assertEquals("not_in_foreground", Wire.decode<ErrorResponse>(pending.body).error)
+
+            val missing = http("GET", "$base/nope", mapOf("Authorization" to "Bearer $token"))
+            assertEquals(404, missing.status)
+            assertEquals("not_found", Wire.decode<ErrorResponse>(missing.body).error)
+
+            // 文字体超限：照收完再回 413
+            val big = http(
+                "POST", "$base${Router.messagesPath}", mapOf("Authorization" to "Bearer $token"),
+                ByteArray(Router.textLimit + 1) { 0x20 },
+            )
+            assertEquals(413, big.status)
+            assertEquals(200, http("GET", "$base${Router.infoPath}", mapOf("Authorization" to "Bearer $token")).status)
+            assertTrue(host.incomingFiles().isEmpty())
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+}

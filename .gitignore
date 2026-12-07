@@ -1,0 +1,25 @@
+# SwiftPM
+mac/.build/
+.build/
+.swiftpm/
+
+# 组包与构建产物
+mac/build/
+build/
+*.profraw
+
+# Android
+android/.gradle/
+android/.kotlin/
+android/**/build/
+android/local.properties
+android/.idea/
+android/captures/
+
+# Xcode 本地产物
+xcuserdata/
+*.xcuserstate
+.DS_Store
+
+# 本地工具状态
+.zcode/

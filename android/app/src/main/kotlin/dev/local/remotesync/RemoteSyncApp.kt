@@ -1,0 +1,91 @@
+package dev.local.remotesync
+
+import android.app.Application
+import android.content.Context
+import dev.local.remotesync.data.AppPaths
+import dev.local.remotesync.data.Message
+import dev.local.remotesync.data.MessageArchive
+import dev.local.remotesync.data.PeerStore
+import dev.local.remotesync.data.SettingsStore
+import dev.local.remotesync.data.SqliteMessageStore
+import dev.local.remotesync.data.newId
+import dev.local.remotesync.net.PairingCoordinator
+import dev.local.remotesync.net.ReceiveServer
+import dev.local.remotesync.net.Receiver
+import dev.local.remotesync.net.Sender
+import dev.local.remotesync.service.Notifications
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+class RemoteSyncApp : Application() {
+    val graph: Graph by lazy { Graph(this) }
+}
+
+/** 进程级的装配：界面和前台服务共用同一份存储、同一个接收服务端 */
+class Graph(context: Context) {
+    val app: Context = context.applicationContext
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val paths = AppPaths(app.filesDir).also { it.prepare() }
+
+    /** 界面挑进来还没发出的文件先放这里，进程没了它们也就没用了 */
+    private val pendingDirectory = File(app.cacheDir, "pending").apply {
+        deleteRecursively()
+        mkdirs()
+    }
+
+    fun newPendingFile(): File = File(pendingDirectory, newId())
+    val settings = SettingsStore(app)
+    val peers = PeerStore(paths.peersFile)
+    val messages: MessageArchive = SqliteMessageStore(app)
+    val notifications = Notifications(app)
+
+    /** 界面在前台时才可能弹配对确认框 */
+    private val foregroundActivities = AtomicInteger()
+    val pairing = PairingCoordinator { foregroundActivities.get() > 0 }
+    val receiver = Receiver(settings, peers, messages, paths).apply { pairApprover = pairing }
+    val server = ReceiveServer(settings, receiver, paths)
+    val sender = Sender(peers, messages, paths, scope)
+
+    private val hooked = AtomicBoolean()
+
+    fun onActivityStarted() = foregroundActivities.incrementAndGet()
+
+    fun onActivityStopped() = foregroundActivities.decrementAndGet()
+
+    val isForeground: Boolean
+        get() = foregroundActivities.get() > 0
+
+    /** 前台服务每次被拉起都会调用，重复调用没有副作用 */
+    fun start() {
+        if (hooked.compareAndSet(false, true)) {
+            receiver.onReceived = { message ->
+                scope.launch { if (!isForeground) notify(message) }
+            }
+        }
+        scope.launch {
+            server.start()
+            sender.requeueInterrupted()
+        }
+    }
+
+    fun stop() {
+        scope.launch { server.stop() }
+    }
+
+    /** 改了端口之后调用 */
+    fun restartServer() {
+        scope.launch {
+            server.stop()
+            server.start()
+        }
+    }
+
+    private fun notify(message: Message) {
+        notifications.showMessage(peers.peer(message.peerId)?.name ?: "未知设备", message)
+    }
+}

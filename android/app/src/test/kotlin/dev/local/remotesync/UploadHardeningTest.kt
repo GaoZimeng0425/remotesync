@@ -1,0 +1,184 @@
+package dev.local.remotesync
+
+import dev.local.remotesync.data.FileMeta
+import dev.local.remotesync.data.TextPayload
+import dev.local.remotesync.data.Wire
+import dev.local.remotesync.data.newId
+import dev.local.remotesync.net.Router
+import dev.local.remotesync.net.ServerState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** 接收端的加固：被拒的请求不落盘，断掉或卡死的上传不留临时文件。与 Mac 端 HardeningTests.swift 对应 */
+class UploadHardeningTest {
+    private fun uploadHeaders(token: String?, byteCount: Int): Map<String, String> {
+        val meta = FileMeta(newId(), "file", "大文件.bin", "application/octet-stream", byteCount.toLong(), 1)
+        return buildMap {
+            if (token != null) put("Authorization", "Bearer $token")
+            put(FileMeta.headerName, meta.headerValue)
+        }
+    }
+
+    private fun upload(port: Int, token: String?, byteCount: Int) =
+        http("POST", "http://127.0.0.1:$port${Router.filesPath}", uploadHeaders(token, byteCount), ByteArray(byteCount) { 0x41 })
+
+    @Test
+    fun unauthorizedUploadNeverTouchesDisk() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val server = host.startServer()
+            host.registerPeer("127.0.0.1")
+            for (token in listOf(null, "wrong-token")) {
+                assertEquals(401, upload(server.port!!, token, 1 shl 20).status)
+            }
+            assertTrue(host.incomingFiles().isEmpty())
+            assertTrue(host.messages.all.isEmpty())
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
+    @Test
+    fun fileOverTheLimitIsRejectedWithoutLeftovers() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val server = host.startServer(maxFileBytes = 1 shl 10)
+            host.registerPeer("127.0.0.1")
+            assertEquals(413, upload(server.port!!, host.config.config.token, 4 shl 10).status)
+            assertTrue(host.incomingFiles().isEmpty())
+            assertTrue(host.paths.receivedDirectory.listFiles().isNullOrEmpty())
+            assertTrue(host.messages.all.isEmpty())
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
+    @Test
+    fun droppedUploadLeavesNoTemporaryFile() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val server = host.startServer()
+            host.registerPeer("127.0.0.1")
+            val connection = RawConnection(server.port!!)
+            connection.send(uploadHead(host.config.config.token, 1_000_000) + "a".repeat(1_000))
+            waitUntil { host.incomingFiles().size == 1 }
+            connection.close()
+            waitUntil { host.incomingFiles().isEmpty() }
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
+    @Test
+    fun stalledUploadIsClosedAfterTheIdleTimeout() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val server = host.startServer(idleTimeout = 300.milliseconds, connectionIdle = 1.seconds)
+            host.registerPeer("127.0.0.1")
+            val connection = RawConnection(server.port!!)
+            connection.send(uploadHead(host.config.config.token, 1_000_000) + "a".repeat(1_000))
+            waitUntil { host.incomingFiles().size == 1 }
+            // 跨过第一个定时窗口后继续传：看门狗要重新计时，停下来的那次才查得出
+            delay(450)
+            connection.send("b".repeat(1_000))
+            waitUntil { host.incomingFiles().isEmpty() }
+            // 对方不再发了，服务端回 408 然后关连接；不关的话 readToEnd 会超时
+            val leftover = connection.readToEnd()
+            assertTrue(String(leftover, Charsets.US_ASCII).startsWith("HTTP/1.1 408"))
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
+    @Test
+    fun oversizedRejectedBodyIsDiscardedUpToTheLimitThenClosed() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val server = host.startServer(discardLimit = 1 shl 10, connectionIdle = 1.seconds)
+            val connection = RawConnection(server.port!!)
+            // 对方关连接后剩下的字节发不出去也无所谓
+            runCatching { connection.send(uploadHead("wrong-token", 2 shl 20) + "a".repeat(2 shl 20)) }
+            val leftover = try {
+                connection.readToEnd()
+            } catch (reset: SocketException) {
+                // 对方带着没读完的数据关连接时内核发的是 RST，这边读到的不是流结束而是连接被重置
+                ByteArray(0)
+            } catch (timeout: SocketTimeoutException) {
+                fail("超过丢弃上限之后没有断开连接")
+                ByteArray(0)
+            }
+            // 断开可能先于响应送达，送达了就必须是 401
+            if (leftover.isNotEmpty()) assertTrue(String(leftover, Charsets.US_ASCII).startsWith("HTTP/1.1 401"))
+            assertTrue(host.incomingFiles().isEmpty())
+            assertTrue(host.messages.all.isEmpty())
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
+    /** Android 的 HTTP 客户端会复用连接：传完文件后，下一个带请求体的请求还走这条连接 */
+    @Test
+    fun connectionStaysUsableAfterAnUpload() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val server = host.startServer()
+            host.registerPeer("127.0.0.1")
+            val token = host.config.config.token
+            RawConnection(server.port!!).use { connection ->
+                val upload = ByteArray(64) { 0x41 }
+                connection.send(uploadHead(token, upload.size))
+                connection.send(upload)
+                assertTrue(connection.readResponse().startsWith("HTTP/1.1 200"))
+
+                val body = Wire.encode(TextPayload(newId(), "text", "传完文件接着发", 1))
+                val head = listOf(
+                    "POST ${Router.messagesPath} HTTP/1.1",
+                    "Host: localhost",
+                    "Content-Type: ${Wire.contentType}",
+                    "Content-Length: ${body.size}",
+                    "Authorization: Bearer $token",
+                ).joinToString("\r\n") + "\r\n\r\n"
+                connection.send(head)
+                connection.send(body)
+                assertTrue(connection.readResponse().startsWith("HTTP/1.1 200"))
+            }
+            waitUntil { host.messages.all.size == 2 }
+            assertEquals(listOf("传一半.bin", "传完文件接着发"), host.messages.all.map { it.fileName ?: it.text })
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
+    @Test
+    fun portAlreadyInUseIsReportedNotThrown() = runBlocking {
+        val first = Harness("甲")
+        val second = Harness("乙")
+        try {
+            val taken = first.startServer()
+            val blocked = second.startServer(port = taken.port!!)
+            val state = blocked.state.value as? ServerState.Failed
+            assertEquals("端口 ${taken.port} 已被其他程序占用，请在设置里换一个端口。", state?.message)
+            assertNull(blocked.port)
+        } finally {
+            first.stop()
+            second.stop()
+            first.cleanup()
+            second.cleanup()
+        }
+    }
+}

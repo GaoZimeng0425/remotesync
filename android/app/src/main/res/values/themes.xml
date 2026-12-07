@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 界面固定深色（SPEC §5.2）。窗口底也设成黑的，不然启动时先闪一下浅色 -->
+    <style name="Theme.RemoteSync" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+    </style>
+</resources>

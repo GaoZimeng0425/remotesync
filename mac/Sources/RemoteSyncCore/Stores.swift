@@ -1,0 +1,282 @@
+import Foundation
+import Observation
+
+public struct AppPaths: Sendable, Hashable {
+    public let root: URL
+
+    public init(root: URL) {
+        self.root = root
+    }
+
+    /// 设了 REMOTESYNC_DATA_DIR 就用它，自动化验证靠它和真实数据隔开
+    public static func standard() -> AppPaths {
+        resolve(
+            applicationSupport: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+            override: ProcessInfo.processInfo.environment["REMOTESYNC_DATA_DIR"]
+        )
+    }
+
+    public static func resolve(applicationSupport: URL, override: String?) -> AppPaths {
+        if let override, !override.isEmpty {
+            return AppPaths(root: URL(filePath: override, directoryHint: .isDirectory))
+        }
+        return AppPaths(root: applicationSupport.appending(path: "RemoteSync", directoryHint: .isDirectory))
+    }
+
+    public var configFile: URL { root.appending(path: "config.json") }
+    public var peersFile: URL { root.appending(path: "peers.json") }
+    public var messagesFile: URL { root.appending(path: "messages.json") }
+    public var receivedDirectory: URL { root.appending(path: "Received", directoryHint: .isDirectory) }
+    /// 文件上传过程中写一半的地方；上传完成会被挪进 receivedDirectory
+    public var incomingDirectory: URL { root.appending(path: "Incoming", directoryHint: .isDirectory) }
+
+    public func prepare() throws {
+        for directory in [root, receivedDirectory, incomingDirectory] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let leftovers = (try? FileManager.default.contentsOfDirectory(at: incomingDirectory, includingPropertiesForKeys: nil)) ?? []
+        for url in leftovers where url.pathExtension == "part" {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+}
+
+@MainActor
+enum JSONFile {
+    static func read<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            // 内容损坏：另存一份留底，再从空开始，不覆盖用户数据也不卡住启动
+            let backup = url.appendingPathExtension("corrupt-\(Time.nowMilliseconds())")
+            try? FileManager.default.moveItem(at: url, to: backup)
+            return nil
+        }
+    }
+
+    static func write<T: Encodable>(_ value: T, to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(value)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+    }
+}
+
+@MainActor @Observable
+public final class ConfigStore {
+    public private(set) var config: LocalConfig
+    /// 给事件循环线程同步校验令牌用的快照，随 config 一起更新
+    public let bearer: BearerToken
+    private let fileURL: URL
+
+    public init(fileURL: URL, fallbackDeviceName: String) {
+        self.fileURL = fileURL
+        let initial: LocalConfig
+        if let saved = JSONFile.read(LocalConfig.self, from: fileURL) {
+            initial = saved
+        } else {
+            // 首次启动就落盘：令牌从此固定，否则没改过设置前每次重启都会换一个，已配对的设备全部失效
+            let fresh = LocalConfig(deviceName: fallbackDeviceName)
+            try? JSONFile.write(fresh, to: fileURL)
+            initial = fresh
+        }
+        config = initial
+        bearer = BearerToken(initial.token)
+    }
+
+    public func update(_ edit: (inout LocalConfig) -> Void) throws {
+        var next = config
+        edit(&next)
+        next.deviceName = next.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !next.deviceName.isEmpty, (1 ... 65_535).contains(next.port) else {
+            throw ConfigError.invalid
+        }
+        try JSONFile.write(next, to: fileURL)
+        config = next
+        bearer.update(next.token)
+    }
+
+    /// 旧令牌全部作废：已配对的设备必须重新配对
+    public func regenerateToken() throws {
+        try update { $0.token = Tokens.generate() }
+    }
+}
+
+public enum ConfigError: Error {
+    case invalid
+}
+
+@MainActor @Observable
+public final class PeerStore {
+    public private(set) var peers: [Peer] = []
+    private let fileURL: URL
+
+    public init(fileURL: URL) {
+        self.fileURL = fileURL
+        peers = JSONFile.read([Peer].self, from: fileURL) ?? []
+    }
+
+    public func peer(id: UUID) -> Peer? {
+        peers.first { $0.id == id }
+    }
+
+    /// 按连接来源认对端：来源是 IP 时按规范形式比较，对上的可能是它的地址，也可能是它登记过的任一 Tailscale IP
+    public func peer(matchingAddress address: String) -> Peer? {
+        peers.first { peer in
+            NetPolicy.sameAddress(peer.host, address)
+                || (peer.addresses ?? []).contains { NetPolicy.sameAddress($0, address) }
+        }
+    }
+
+    /// 同一地址只留一条；重新配对会更新名字与令牌。返回最终留下的那条。
+    /// 地址相同的判据放宽到 IP：一次配对记的是 MagicDNS 名、另一次记的是 IP 时也认作同一台
+    @discardableResult
+    public func upsert(_ peer: Peer) throws -> Peer {
+        let host = Peer.normalized(peer.host)
+        if let index = peers.firstIndex(where: { existing in
+            Peer.normalized(existing.host) == host
+                || (peer.addresses ?? []).contains { address in
+                    NetPolicy.sameAddress(existing.host, address)
+                        || (existing.addresses ?? []).contains { NetPolicy.sameAddress($0, address) }
+                }
+        }) {
+            let previous = peers[index]
+            var merged = peer
+            merged.id = previous.id
+            merged.createdAt = previous.createdAt
+            // 两边知道的 IP 都留下，之后换一种地址配对也还认得
+            var known = Set((previous.addresses ?? []) + (peer.addresses ?? []))
+            if NetPolicy.isIPAddress(previous.host) { known.insert(NetPolicy.canonicalAddress(previous.host)) }
+            merged.addresses = known.sorted()
+            peers[index] = merged
+            try persist()
+            return merged
+        }
+        peers.append(peer)
+        try persist()
+        return peer
+    }
+
+    public func update(_ peer: Peer) throws {
+        guard let index = peers.firstIndex(where: { $0.id == peer.id }) else { return }
+        peers[index] = peer
+        try persist()
+    }
+
+    public func remove(id: UUID) throws {
+        peers.removeAll { $0.id == id }
+        try persist()
+    }
+
+    private func persist() throws {
+        try JSONFile.write(peers, to: fileURL)
+    }
+}
+
+public extension Peer {
+    static func normalized(_ host: String) -> String {
+        host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
+@MainActor @Observable
+public final class MessageStore {
+    public private(set) var messages: [Message] = []
+    private let fileURL: URL
+
+    public init(fileURL: URL) {
+        self.fileURL = fileURL
+        messages = JSONFile.read([Message].self, from: fileURL) ?? []
+        messages.sort(by: Message.precedes)
+    }
+
+    public func messages(for peerID: UUID) -> [Message] {
+        messages.filter { $0.peerID == peerID }
+    }
+
+    public func find(id: UUID) -> Message? {
+        messages.first { $0.id == id }
+    }
+
+    public func lastMessage(for peerID: UUID) -> Message? {
+        messages(for: peerID).last
+    }
+
+    /// 只看收到的消息：对端拿本机发过的消息 ID 来撞，不该被当成重发而悄悄丢弃
+    public func existingReceipt(id: UUID) -> Receipt? {
+        messages.first { $0.id == id && $0.direction == .received }?.receipt
+    }
+
+    /// 最近收到的几条，新的在前。按本机收到的时间排，不看发送方的时钟
+    public func recentlyReceived(limit: Int) -> [Message] {
+        guard limit > 0 else { return [] }
+        // 库里的下标做平局裁决：同一毫秒收到的，排在后面的算更新
+        return messages.indices
+            .filter { messages[$0].direction == .received }
+            .sorted(by: { lhs, rhs in
+                (messages[lhs].receivedAt ?? 0, lhs) > (messages[rhs].receivedAt ?? 0, rhs)
+            })
+            .prefix(limit)
+            .map { messages[$0] }
+    }
+
+    public func append(_ message: Message) throws {
+        messages.append(message)
+        messages.sort(by: Message.precedes)
+        try persist()
+    }
+
+    public func update(_ message: Message) throws {
+        guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return }
+        messages[index] = message
+        try persist()
+    }
+
+    public func remove(id: UUID) throws {
+        messages.removeAll { $0.id == id }
+        try persist()
+    }
+
+    public func removeAll(peerID: UUID) throws {
+        messages.removeAll { $0.peerID == peerID }
+        try persist()
+    }
+
+    private func persist() throws {
+        try JSONFile.write(messages, to: fileURL)
+    }
+}
+
+public extension Message {
+    var receipt: Receipt {
+        Receipt(id: id, receivedAt: receivedAt ?? createdAt)
+    }
+
+    /// 两台设备的时钟不一致时，这个顺序也不会抖
+    static func precedes(_ lhs: Message, _ rhs: Message) -> Bool {
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+        if lhs.receivedAt != rhs.receivedAt { return (lhs.receivedAt ?? 0) < (rhs.receivedAt ?? 0) }
+        return lhs.id.uuidString < rhs.id.uuidString
+    }
+}
+
+@MainActor @Observable
+public final class TransferProgress {
+    public private(set) var fractions: [UUID: Double] = [:]
+
+    public init() {}
+
+    public func set(_ fraction: Double, for id: UUID) {
+        fractions[id] = min(max(fraction, 0), 1)
+    }
+
+    public func clear(_ id: UUID) {
+        fractions[id] = nil
+    }
+
+    public func fraction(for id: UUID) -> Double? {
+        fractions[id]
+    }
+}

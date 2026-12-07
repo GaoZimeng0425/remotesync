@@ -1,0 +1,11 @@
+<configuration>
+    <appender name="stdout" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} %-5level %logger{24} - %msg%n</pattern>
+        </encoder>
+    </appender>
+    <!-- Ktor 默认按 DEBUG 打日志，Android 上一条请求能刷出几十行 logcat -->
+    <root level="WARN">
+        <appender-ref ref="stdout"/>
+    </root>
+</configuration>

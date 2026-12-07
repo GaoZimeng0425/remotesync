@@ -1,0 +1,260 @@
+import Foundation
+import Testing
+@testable import RemoteSyncCore
+
+@MainActor
+@Suite struct EndToEndTests {
+    struct Duo {
+        let host: Harness
+        let server: HTTPServer
+        let port: Int
+    }
+
+    /// 接收方起在随机端口上，并把配置里的端口改成实际端口
+    func startServer(_ harness: Harness) async throws -> Duo {
+        let server = HTTPServer(receiver: harness.service, options: .init(port: 0, incomingDirectory: harness.paths.incomingDirectory, bearer: harness.config.bearer))
+        let port = try await server.start()
+        try harness.config.update { $0.port = port }
+        return Duo(host: harness, server: server, port: port)
+    }
+
+    func settled(_ store: MessageStore, id: UUID) -> Bool {
+        switch store.find(id: id)?.state {
+        case .delivered, .failed: true
+        default: false
+        }
+    }
+
+    func state(_ store: MessageStore, id: UUID) -> DeliveryState? {
+        store.find(id: id)?.state
+    }
+
+    @Test func pairingThenTextThenFileOverLoopback() async throws {
+        let host = try Harness(deviceName: "甲")
+        let a = try await startServer(host)
+        defer { Task { await a.server.stop() } }
+
+        // 乙发起配对，甲的确认框弹出后用户点同意
+        let configB = LocalConfig(deviceName: "乙", port: 1)
+        let pairing = Task { try await PeerClient.pair(host: "127.0.0.1", port: a.port, announcing: configB) }
+        try await waitUntil { host.pairing.pending != nil }
+        #expect(host.pairing.pending?.request.deviceName == "乙")
+        host.pairing.resolve(true)
+        let accepted = try await pairing.value
+        #expect(accepted == PairResponse(deviceName: "甲", port: a.port, token: host.config.config.token))
+
+        let clientB = PeerClient(peer: Peer(name: "甲", host: "127.0.0.1", port: a.port, token: accepted.token))
+        let text = TextPayload(text: "来自乙的问候")
+        let receipt = try await clientB.sendText(text)
+        let receivedText = try #require(host.messages.find(id: text.id))
+        #expect(receipt == receivedText.receipt)
+        #expect(receipt.id == text.id)
+        #expect(receivedText.text == "来自乙的问候")
+
+        let fileURL = makeTempDirectory().appending(path: "年度 报告.pdf")
+        let bytes = Data((0 ..< 300_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        try bytes.write(to: fileURL)
+        let progress = Box<[Double]>([])
+        let meta = FileMeta(fileName: "年度 报告.pdf", mimeType: "application/pdf", fileSize: Int64(bytes.count))
+        _ = try await clientB.sendFile(meta, fileURL: fileURL) { fraction in progress.value.append(fraction) }
+        let received = try #require(host.messages.find(id: meta.id))
+        #expect(received.direction == .received)
+        #expect(received.fileSize == Int64(bytes.count))
+        #expect(received.mimeType == "application/pdf")
+        #expect(try Data(contentsOf: received.fileURL!) == bytes)
+        #expect(progress.value.last == 1)
+        #expect(progress.value == progress.value.sorted())
+
+        // 甲 → 乙：甲按配对时记下的地址回信，乙没有在听，失败原因要能看懂
+        let peerB = try #require(host.peers.peers.first)
+        #expect(peerB.port == 1)
+        let senderA = Sender(peers: host.peers, messages: host.messages)
+        try senderA.sendText("回信", to: peerB.id)
+        let reply = try #require(host.messages.messages.first { $0.direction == .sent })
+        try await waitUntil { settled(host.messages, id: reply.id) }
+        #expect(state(host.messages, id: reply.id) == .failed(message: "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"))
+    }
+
+    @Test func bothSidesRunServersAndExchange() async throws {
+        let hostA = try Harness(deviceName: "甲")
+        let hostB = try Harness(deviceName: "乙")
+        let a = try await startServer(hostA)
+        let b = try await startServer(hostB)
+        defer { Task { await a.server.stop(); await b.server.stop() } }
+        // 乙那边的确认框由脚本替用户点同意
+        hostB.service.pairApprover = ScriptedApprover(decision: true)
+
+        let accepted = try await PeerClient.pair(host: "127.0.0.1", port: b.port, announcing: hostA.config.config)
+        #expect(accepted.port == b.port)
+        let peerB = Peer(name: "乙", host: "127.0.0.1", port: b.port, token: accepted.token)
+        try hostA.peers.upsert(peerB)
+        #expect(hostB.peers.peer(matchingAddress: "127.0.0.1")?.name == "甲")
+        #expect(hostB.peers.peers[0].port == a.port)
+
+        let senderA = Sender(peers: hostA.peers, messages: hostA.messages)
+        try senderA.sendText("你好乙", to: peerB.id)
+        let question = try #require(hostA.messages.messages.last)
+        try await waitUntil { settled(hostA.messages, id: question.id) }
+        #expect(state(hostA.messages, id: question.id) == .delivered)
+        #expect(hostB.messages.messages.map(\.text) == ["你好乙"])
+
+        let peerA = try #require(hostB.peers.peers.first)
+        let senderB = Sender(peers: hostB.peers, messages: hostB.messages)
+        try senderB.sendText("你好甲", to: peerA.id)
+        try await waitUntil { hostA.messages.messages.count == 2 }
+        try await waitUntil { settled(hostB.messages, id: hostB.messages.messages[0].id) }
+        #expect(hostA.messages.messages.last?.text == "你好甲")
+        #expect(hostA.messages.messages.last?.direction == .received)
+    }
+
+    @Test func senderTrimsRecordsStatesAndExplainsRejection() async throws {
+        let host = try Harness(deviceName: "甲")
+        let a = try await startServer(host)
+        defer { Task { await a.server.stop() } }
+        host.service.pairApprover = ScriptedApprover(decision: true)
+        let accepted = try await PeerClient.pair(host: "127.0.0.1", port: a.port, announcing: LocalConfig(deviceName: "乙"))
+
+        let messagesB = MessageStore(fileURL: makeTempDirectory().appending(path: "m.json"))
+        let peersB = PeerStore(fileURL: makeTempDirectory().appending(path: "p.json"))
+        let peerA = Peer(name: "甲", host: "127.0.0.1", port: a.port, token: accepted.token)
+        try peersB.upsert(peerA)
+        let senderB = Sender(peers: peersB, messages: messagesB)
+
+        try senderB.sendText("  带空白  ", to: peerA.id)
+        let sent = try #require(messagesB.messages.first)
+        #expect(sent.text == "带空白")
+        #expect(sent.state == .queued)
+        try await waitUntil { settled(messagesB, id: sent.id) }
+        #expect(state(messagesB, id: sent.id) == .delivered)
+        #expect(host.messages.messages.map(\.text) == ["带空白"])
+
+        var wrongToken = peerA
+        wrongToken.token = Tokens.generate()
+        try peersB.update(wrongToken)
+        try senderB.sendText("冒充", to: peerA.id)
+        let rejected = try #require(messagesB.messages.last)
+        try await waitUntil { settled(messagesB, id: rejected.id) }
+        #expect(state(messagesB, id: rejected.id) == .failed(message: "配对已失效，请重新配对"))
+        #expect(host.messages.messages.count == 1)
+
+        #expect(throws: SenderError.self) { try senderB.sendFile(at: makeTempDirectory(), to: peerA.id) }
+        try senderB.sendText("   \n ", to: peerA.id)
+        #expect(throws: SenderError.unknownPeer) { try senderB.sendText("给陌生人", to: UUID()) }
+        #expect(messagesB.messages.count == 2)
+    }
+
+    @Test func retryResendsFailedMessage() async throws {
+        let host = try Harness(deviceName: "甲")
+        // 对端没上线时发一条，必然失败
+        let messagesB = MessageStore(fileURL: makeTempDirectory().appending(path: "m.json"))
+        let peersB = PeerStore(fileURL: makeTempDirectory().appending(path: "p.json"))
+        let peerA = Peer(name: "甲", host: "127.0.0.1", port: 1, token: Tokens.generate())
+        try peersB.upsert(peerA)
+        let senderB = Sender(peers: peersB, messages: messagesB)
+        try senderB.sendText("等等我", to: peerA.id)
+        let failed = try #require(messagesB.messages.first)
+        try await waitUntil { settled(messagesB, id: failed.id) }
+        guard case .failed = state(messagesB, id: failed.id) else { Issue.record("对端没上线时应当失败"); return }
+
+        host.service.pairApprover = ScriptedApprover(decision: true)
+        let a = try await startServer(host)
+        defer { Task { await a.server.stop() } }
+        let accepted = try await PeerClient.pair(host: "127.0.0.1", port: a.port, announcing: LocalConfig(deviceName: "乙"))
+        var rePaired = peerA
+        rePaired.port = a.port
+        rePaired.token = accepted.token
+        try peersB.update(rePaired)
+        senderB.retry(id: failed.id)
+        try await waitUntil { settled(messagesB, id: failed.id) }
+        #expect(state(messagesB, id: failed.id) == .delivered)
+        #expect(host.messages.messages.map(\.text) == ["等等我"])
+    }
+
+    @Test func rawHTTPRequestsSeeTheProtocol() async throws {
+        let host = try Harness(deviceName: "甲")
+        let a = try await startServer(host)
+        defer { Task { await a.server.stop() } }
+        let base = "http://127.0.0.1:\(a.port)"
+
+        var info = URLRequest(url: try #require(URL(string: "\(base)/v1/info")))
+        #expect(try await send(info).status == 401)
+
+        info.setValue("Bearer \(host.config.config.token)", forHTTPHeaderField: "Authorization")
+        let ok = try await send(info)
+        #expect(ok.status == 200)
+        #expect(ok.headers["content-type"] == Wire.contentType)
+        #expect(try JSONDecoder().decode(InfoResponse.self, from: ok.data) == InfoResponse(deviceName: "甲", port: a.port))
+
+        // 配对不带令牌也能到业务层：没有确认框时回 409
+        host.service.pairApprover = nil
+        var pair = URLRequest(url: try #require(URL(string: "\(base)/v1/pair")))
+        pair.httpMethod = "POST"
+        pair.httpBody = try Wire.encode(PairRequest(deviceName: "乙", port: 1, token: Tokens.generate()))
+        let pending = try await send(pair)
+        #expect(pending.status == 409)
+        #expect(try JSONDecoder().decode(ErrorResponse.self, from: pending.data).error == "not_in_foreground")
+
+        #expect(try await send(URLRequest(url: try #require(URL(string: "\(base)/nope")))).status == 404)
+
+        // 文本体超限：照收完再回 413，连接还能继续用
+        var big = URLRequest(url: try #require(URL(string: "\(base)/v1/messages")))
+        big.httpMethod = "POST"
+        big.setValue("Bearer \(host.config.config.token)", forHTTPHeaderField: "Authorization")
+        big.httpBody = Data(repeating: 0x20, count: Router.textLimit + 1)
+        #expect(try await send(big).status == 413)
+        let again = try await send(info)
+        #expect(again.status == 200)
+    }
+}
+
+@MainActor
+@Suite struct SenderOutcomeTests {
+    private func settled(_ store: MessageStore, id: UUID) -> Bool {
+        switch store.find(id: id)?.state {
+        case .delivered, .failed: true
+        default: false
+        }
+    }
+
+    @Test func outcomeReturnsTheFailureReasonWhenPeerIsDown() async throws {
+        let host = try Harness(deviceName: "甲")
+        let peer = Peer(name: "乙", host: "127.0.0.1", port: 1, token: Tokens.generate())
+        try host.peers.upsert(peer)
+        let sender = Sender(peers: host.peers, messages: host.messages)
+        try sender.sendText("回信", to: peer.id)
+        let message = try #require(host.messages.messages.first)
+        try await waitUntil { settled(host.messages, id: message.id) }
+        let outcome = await sender.outcome(of: message.id)
+        #expect(outcome == .failed(reason: "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"))
+    }
+
+    @Test func outcomeReturnsDeliveredOverLoopback() async throws {
+        let hostA = try Harness(deviceName: "甲")
+        let hostB = try Harness(deviceName: "乙")
+        let serverA = HTTPServer(receiver: hostA.service, options: .init(port: 0, incomingDirectory: hostA.paths.incomingDirectory, bearer: hostA.config.bearer))
+        let serverB = HTTPServer(receiver: hostB.service, options: .init(port: 0, incomingDirectory: hostB.paths.incomingDirectory, bearer: hostB.config.bearer))
+        let portA = try await serverA.start()
+        let portB = try await serverB.start()
+        defer { Task { await serverA.stop(); await serverB.stop() } }
+        try hostA.config.update { $0.port = portA }
+        try hostB.config.update { $0.port = portB }
+        hostB.service.pairApprover = ScriptedApprover(decision: true)
+        let accepted = try await PeerClient.pair(host: "127.0.0.1", port: portB, announcing: hostA.config.config)
+        let peerB = Peer(name: "乙", host: "127.0.0.1", port: portB, token: accepted.token)
+        try hostA.peers.upsert(peerB)
+
+        let senderA = Sender(peers: hostA.peers, messages: hostA.messages)
+        try senderA.sendText("你好乙", to: peerB.id)
+        let message = try #require(hostA.messages.messages.first)
+        let outcome = await senderA.outcome(of: message.id)
+        #expect(outcome == .delivered)
+        #expect(hostB.messages.messages.map(\.text) == ["你好乙"])
+    }
+
+    @Test func deletedMessagesCountAsFailure() async throws {
+        let host = try Harness(deviceName: "甲")
+        let sender = Sender(peers: host.peers, messages: host.messages)
+        let outcome = await sender.outcome(of: UUID())
+        #expect(outcome == .failed(reason: "消息已被删除，不再等待发送结果"))
+    }
+}

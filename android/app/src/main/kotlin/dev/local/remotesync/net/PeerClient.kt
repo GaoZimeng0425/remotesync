@@ -1,0 +1,140 @@
+package dev.local.remotesync.net
+
+import dev.local.remotesync.data.AddressInput
+import dev.local.remotesync.data.ErrorResponse
+import dev.local.remotesync.data.FileMeta
+import dev.local.remotesync.data.InfoResponse
+import dev.local.remotesync.data.LocalConfig
+import dev.local.remotesync.data.PairRequest
+import dev.local.remotesync.data.PairResponse
+import dev.local.remotesync.data.Peer
+import dev.local.remotesync.data.Receipt
+import dev.local.remotesync.data.SendFailure
+import dev.local.remotesync.data.TextPayload
+import dev.local.remotesync.data.Wire
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.HttpRetryException
+import java.net.SocketTimeoutException
+import java.net.URL
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/** 向一个已配对的对端发请求的 HTTP 客户端 */
+class PeerClient(val peer: Peer) {
+    suspend fun fetchInfo(): InfoResponse =
+        exchange(open(peer.host, peer.port, "GET", Router.infoPath, requestTimeout), null).decode()
+
+    suspend fun sendText(payload: TextPayload): Receipt {
+        val bytes = Wire.encode(payload)
+        val connection = open(peer.host, peer.port, "POST", Router.messagesPath, requestTimeout).apply {
+            setRequestProperty("Content-Type", Wire.contentType)
+            setFixedLengthStreamingMode(bytes.size)
+        }
+        return exchange(connection) { it.write(bytes) }.decode()
+    }
+
+    suspend fun sendFile(meta: FileMeta, file: File, progress: (Float) -> Unit = {}): Receipt {
+        val connection = open(peer.host, peer.port, "POST", Router.filesPath, uploadTimeout).apply {
+            setRequestProperty("Content-Type", "application/octet-stream")
+            setRequestProperty(FileMeta.headerName, meta.headerValue)
+            setFixedLengthStreamingMode(file.length())
+        }
+        return exchange(connection) { output ->
+            var sent = 0L
+            val total = file.length().coerceAtLeast(1)
+            file.inputStream().buffered(CHUNK).use { input ->
+                val buffer = ByteArray(CHUNK)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    sent += count
+                    progress(sent.toFloat() / total)
+                }
+            }
+        }.decode()
+    }
+
+    private fun open(host: String, port: Int, method: String, path: String, timeout: Duration): HttpURLConnection {
+        AddressInput.problem(host, port)?.let { throw SendFailure.Transport("地址「$host」或端口 $port 不合法，请检查后重试。") }
+        val connection = URL("http://${Peer.bracketed(host)}:$port$path").openConnection() as HttpURLConnection
+        connection.requestMethod = method
+        connection.connectTimeout = 15.seconds.inWholeMilliseconds.toInt()
+        connection.readTimeout = timeout.inWholeMilliseconds.toInt()
+        // 对端地址不会跳转，跟着跳只会把令牌带给别人
+        connection.instanceFollowRedirects = false
+        connection.useCaches = false
+        if (method == "POST") connection.doOutput = true
+        if (peer.token.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer ${peer.token}")
+        return connection
+    }
+
+    companion object {
+        private const val CHUNK = 256 * 1024
+
+        /** 两次收到数据之间的最长等待 */
+        private val requestTimeout = 30.seconds
+        private val uploadTimeout = 60.seconds
+
+        /** 向对方发起配对：把自己的名称、端口、令牌交过去，对方同意后回它的 */
+        suspend fun pair(host: String, port: Int, announcing: LocalConfig): PairResponse {
+            val trimmed = host.trim()
+            AddressInput.problem(trimmed, port)?.let {
+                throw SendFailure.Transport("地址「$trimmed」或端口 $port 不合法，请检查后重试。")
+            }
+            val bytes = Wire.encode(PairRequest(announcing.deviceName, announcing.port, announcing.token))
+            val connection = URL("http://${Peer.bracketed(trimmed)}:$port${Router.pairPath}").openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.connectTimeout = 15.seconds.inWholeMilliseconds.toInt()
+            // 对方最多让用户想 60 秒，再多留一点余量
+            connection.readTimeout = 75.seconds.inWholeMilliseconds.toInt()
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.setRequestProperty("Content-Type", Wire.contentType)
+            connection.setFixedLengthStreamingMode(bytes.size)
+            return exchange(connection) { it.write(bytes) }.decode()
+        }
+    }
+}
+
+private class Reply(val status: Int, val body: ByteArray) {
+    inline fun <reified T> decode(): T {
+        if (status !in 200..299) {
+            val error = runCatching { Wire.decode<ErrorResponse>(body) }.getOrNull()
+            throw SendFailure.Rejected(status, error?.error, error?.message)
+        }
+        return try {
+            Wire.decode<T>(body)
+        } catch (unrecognized: SerializationException) {
+            throw SendFailure.Transport("对方返回的内容无法识别")
+        }
+    }
+}
+
+private suspend fun exchange(connection: HttpURLConnection, write: ((OutputStream) -> Unit)?): Reply = withContext(Dispatchers.IO) {
+    try {
+        if (write != null) connection.outputStream.use(write)
+        val status = connection.responseCode
+        val stream = if (status in 200..299) connection.inputStream else connection.errorStream ?: connection.inputStream
+        Reply(status, stream.use { it.readBytes() })
+    } catch (rejected: HttpRetryException) {
+        // 流式请求收到 401 时 JDK 直接抛这个异常，不给读响应体。直连 Tailscale 对端，只有 401 一种可能
+        throw SendFailure.Rejected(401, "unauthorized", null)
+    } catch (broken: IOException) {
+        throw SendFailure.Transport(transportText(broken))
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun transportText(broken: IOException): String = when (broken) {
+    is SocketTimeoutException -> "等待对方设备响应超时，请确认对方已打开 RemoteSync 且 Tailscale 在线"
+    else -> "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
+}
