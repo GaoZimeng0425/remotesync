@@ -1,35 +1,37 @@
 # RemoteSync
 
-像聊天工具一样，在自己的 Mac 和 Android 设备之间通过 Tailscale 互发文字与文件。两端对等，每一端既能发也能收，各自保留聊天记录。
+**English** | [简体中文](README.zh-CN.md)
 
-## 能做什么
+Send text and files between your own Mac and Android devices over Tailscale, the way you would in a chat app. Both ends are equal. Each one can send and receive, and each keeps its own history.
 
-- 双向互发文字和文件。文件类型不限，图片带缩略图。
-- 配对一次，双方互信。配对时对方会弹出确认框。
-- Mac 端是原生 SwiftUI 窗口。把文件拖进窗口就能发，关掉窗口后继续在后台接收，菜单栏图标显示接收状态。菜单里列出最近收到的内容，点一条文字就复制，点一个文件就打开。来消息时右上角弹出提示条，可以直接复制或打开。会话里的文字消息能一键复制，Mac 上鼠标悬停后出现按钮，Android 上按钮在时间戳旁边。
-- Android 端是聊天式会话，平板横屏时左边设备列表、右边会话。前台服务常驻接收，熄屏也能收，来消息时有通知。在别的应用里点「分享」可以选 RemoteSync，图片、文件和文字进入当前会话的待发送，点了发送才发出。
-- 只接受 Tailscale 网段内的连接，其余一律拒绝。每个请求都要带令牌。
-- 给 AI 用。Mac 端内置 MCP server，AI 助手通过它列出已配对的设备、发文字、发文件。发出去的消息进会话，和手动发的一样。接法见下面「让 AI 代发」。
+## What it does
 
-## 准备
+- Send text and files in both directions. Any file type works, and images come with a thumbnail.
+- Pair once, and both sides trust each other. The other device shows a confirmation dialog during pairing.
+- The Mac app is a native SwiftUI window. Drop a file on the window to send it. After the window is closed the app keeps receiving in the background, and a menu bar icon shows the receiving status. The menu lists recently received items. Click a text to copy it. Click a file to open it. When something arrives, a banner appears in the top-right corner with buttons to copy or open it. Text messages have a one-click copy button. On the Mac the button appears on hover. On Android it sits next to the timestamp.
+- The Android app is a chat-style conversation. In landscape on a tablet, the device list is on the left and the conversation on the right. A foreground service keeps it receiving, even with the screen off, and a new message posts a notification. Tap Share in any other app and pick RemoteSync. Images, files, and text go into the current conversation as pending items, and nothing is sent until you tap Send.
+- It only accepts connections from the Tailscale range and rejects everything else. Every request must carry a token.
+- AI assistants can use it. The Mac app has a built-in MCP server. Through it an AI assistant can list paired devices, send text, and send files. Messages it sends land in the conversation like hand-sent ones. See "Let an AI send for you" below.
 
-两台设备登录同一个 Tailscale 网络。Android 上把 Tailscale 开关打开。
+## Requirements
 
-## 构建与安装
+Sign in to the same Tailscale network on both devices. On Android, turn the Tailscale switch on.
 
-### Mac 端
+## Build and install
+
+### Mac
 
 ```sh
 zsh mac/build.sh --install
 ```
 
-装进 `/Applications` 并打开。数据在 `~/Library/Application Support/RemoteSync/`，收到的文件在其中的 `Received` 目录。
+This installs the app to `/Applications` and opens it. Data lives in `~/Library/Application Support/RemoteSync/`, and received files land in its `Received` folder.
 
-不装也能直接跑。`zsh mac/build.sh` 会把应用组到 `mac/build/RemoteSync.app`。
+You can also run it without installing. `zsh mac/build.sh` assembles the app at `mac/build/RemoteSync.app`.
 
-### Android 端
+### Android
 
-本机没有 Android Studio，全程用命令行构建，再用 adb 装到设备上。手机或平板要先打开 USB 调试。
+There is no Android Studio in the workflow. The app is built from the command line and installed on the device with adb. Enable USB debugging on the phone or tablet first.
 
 ```sh
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
@@ -37,50 +39,50 @@ cd android && ./gradlew :app:assembleDebug
 ~/Library/Android/sdk/platform-tools/adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-打开应用时会申请通知权限，建议允许。扫码配对时会申请相机权限，不给也能手动填地址。它还要在后台常驻，小米等系统上要额外放行，见下面「小米设备上要保持接收」。
+The app asks for the notification permission when it first opens. Allowing it is recommended. It asks for the camera when you pair by QR code. Without the camera you can still type the address by hand. The app also has to keep running in the background, which takes an extra step on Xiaomi and similar systems. See "Keep receiving on Xiaomi devices" below.
 
-## 配对
+## Pairing
 
-配一次两边就都配好了，下面三种方式任选一种。两边都要先打开 RemoteSync，Android 那边要在前台。
+One pairing sets up both sides. Pick any of the three ways below. Open RemoteSync on both devices first, and keep the Android app in the foreground.
 
-**扫码**
+**Scan a QR code**
 
-1. Mac 点窗口工具栏上的「添加设备」，再点「显示二维码」。
-2. Android 点右上角的「添加设备」，再点「扫码配对」，对准 Mac 上的二维码。
-3. Mac 上弹出确认框，点「同意」。
+1. On the Mac, click **添加设备** (Add Device) in the window toolbar, then click **显示二维码** (Show QR Code).
+2. On Android, tap **添加设备** (Add Device) at the top right, then tap **扫码配对** (Scan to Pair) and point the camera at the QR code on the Mac.
+3. A confirmation dialog appears on the Mac. Click **同意** (Agree).
 
-**从 Mac 发起**
+**Start from the Mac**
 
-Mac 点「添加设备」，列表里会列出 Tailscale 网络里的设备。选中 Android 设备，点「发起配对」，然后在 Android 上点「同意」。列表里没有的话，在下面手动填对方的 MagicDNS 名或 Tailscale IP。
+On the Mac, click **添加设备** (Add Device). The list shows the devices on the Tailscale network. Select the Android device and click **发起配对** (Start Pairing), then tap **同意** (Agree) on Android. If the device is not in the list, type its MagicDNS name or Tailscale IP in the field below.
 
-**从 Android 发起**
+**Start from Android**
 
-Android 点「添加设备」，填 Mac 的地址并发起配对，然后在 Mac 上点「同意」。地址写在 Mac 的二维码下面，也在 Mac 的设置里，点一下就能拷贝。
+On Android, tap **添加设备** (Add Device), type the Mac's address, and start pairing. Then click **同意** (Agree) on the Mac. The address is printed under the QR code on the Mac. It is also in the Mac's settings, where one click copies it.
 
-对方的应用不在前台时配对会失败，提示「请在对方设备打开 RemoteSync 后重试」。二维码里只有地址和设备名，不含令牌，所以扫了码对方仍然要点「同意」。
+Pairing fails when the other app is not in the foreground. The message is "请在对方设备打开 RemoteSync 后重试" (Open RemoteSync on the other device and try again). The QR code carries only the address and the device name, never a token. The other side still has to click **同意** (Agree) after a scan.
 
-## 联调验收
+## End-to-end checklist
 
-1. Mac 发一条文字，Android 上一秒内出现。
-2. Android 退到后台，Mac 再发一条，Android 出现通知。
-3. Mac 拖一个文件进窗口，Android 上出现文件卡片，点一下弹出打开方式，选个应用能打开。
-4. Android 发一条文字和一个文件，Mac 上出现，文件名和原来的一样。
-5. 两边都重启应用，历史消息还在。
-6. Android 扫 Mac 上的二维码发起配对，Mac 点同意后，两边都出现对方。
-7. 在 Android 上填 Mac 的地址发起配对，Mac 点同意后，两边都出现对方。
-8. Mac 在后台时 Android 发一条文字，Mac 屏幕右上角弹出提示条，前台应用不变。点「复制」，找地方粘贴，贴出来的是这条文字。
-9. Mac 菜单栏菜单里列出刚才那条，点一下，剪贴板里是它的全文。
-10. Android 上点文字消息时间戳旁的「复制」，找地方粘贴，贴出来的是这条文字。
-11. Android 在相册里对一张图片点分享，选 RemoteSync。应用打开到会话，图片在输入框上方的待发送附件里，Mac 上还没有东西。点发送，Mac 上出现这张图片。
-12. AI 助手接上 RemoteSync 之后，对它说「把某个文件发到某台设备」。对方收到，Mac 的会话里出现这条文件消息。关掉 RemoteSync 应用再说一次，AI 回报「RemoteSync 没有运行」。
+1. Send a text from the Mac. It shows up on Android within a second.
+2. Send another text from the Mac while Android is in the background. Android shows a notification.
+3. Drag a file into the Mac window. Android shows a file card. Tap it to get the open-with chooser, and pick an app that can open the file.
+4. Send a text and a file from Android. Both show up on the Mac, and the file keeps its original name.
+5. Restart both apps. The history is still there.
+6. Scan the Mac's QR code from Android to start pairing. After you click Agree on the Mac, each side shows the other.
+7. Type the Mac's address on Android to start pairing. After you click Agree on the Mac, each side shows the other.
+8. Send a text from Android while the Mac app is in the background. A banner appears in the top-right corner of the Mac screen, and the foreground app does not change. Click **复制** (Copy), paste somewhere, and the text you get is that message.
+9. The Mac's menu bar menu lists the message from the previous step. Click it, and the clipboard holds the full text.
+10. On Android, tap **复制** (Copy) next to a text message's timestamp, paste somewhere, and the text you get is that message.
+11. In the Android gallery, share a picture and pick RemoteSync. The app opens on the conversation with the picture in the pending attachments above the input. Nothing has reached the Mac yet. Tap Send, and the picture shows up on the Mac.
+12. After an AI assistant is connected to RemoteSync, tell it to send a file to a device. The other device receives it, and the Mac's conversation shows the file message. Quit the RemoteSync app and say it again. The AI reports "RemoteSync 没有运行" (RemoteSync is not running).
 
-接收端的协议行为不用手工点。`zsh mac/scripts/verify-app.sh` 会起真实的应用并用 curl 打一遍，38 项全过说明 Mac 的接收端和给 AI 用的入口正常；屏幕锁着时查不到到达提示条，会跳过其中 3 项，这时 35 项全过就行。跑之前要先退出开着的应用，它占着同一个端口。Android 的接收端由单测覆盖同一组用例，在电脑上跑 `cd android && ./gradlew :app:testDebugUnitTest`。装到真机上之后，`zsh android/scripts/verify-device.sh` 会对它打一遍，它只对调试包有效，一共 17 项。这台电脑已和平板配对时，「未配对的来源发消息被拒」会跳过，这时 16 项全过说明接收端正常。
+The receiving side does not have to be checked by hand. `zsh mac/scripts/verify-app.sh` starts the real app and exercises it with curl. All 38 checks passing means the Mac receiver and the entry point for AI assistants work. While the screen is locked the script cannot see the arrival banner, so it skips 3 checks. Then all 35 passing is fine. Quit the running app before you run the script, because that app holds the same port. Unit tests cover the same cases for the Android receiver. Run them on a computer with `cd android && ./gradlew :app:testDebugUnitTest`. After the app is installed on a real device, `zsh android/scripts/verify-device.sh` exercises it. The script only works on debug builds and has 17 checks. When the computer is already paired with the tablet, the check "an unpaired source is rejected" is skipped. Then all 16 passing means the receiver works.
 
-## 让 AI 代发
+## Let an AI send for you
 
-Mac 端内置一个 MCP server。ZCode、Cursor 这类 AI 助手接上以后，说一句「把某个文件发到平板」，AI 就代你发，发出去的消息同样出现在会话里。
+The Mac app has a built-in MCP server. Once an AI assistant such as ZCode or Cursor is connected, say "send this file to the tablet" and the AI sends it for you. The message shows up in the conversation like any other.
 
-以 ZCode 为例，把下面这一条加进 `~/.zcode/cli/config.json` 的 `mcp.servers` 里，和已有的条目并列。字段名不能多写，多一个未知的字段整条会被丢弃。改完重开会话。
+Taking ZCode as an example, add the entry below to `mcp.servers` in `~/.zcode/cli/config.json`, next to the entries already there. Do not add fields of your own. One unknown field makes the whole entry get dropped. Restart the session after the edit.
 
 ```json
 "remotesync": {
@@ -91,29 +93,33 @@ Mac 端内置一个 MCP server。ZCode、Cursor 这类 AI 助手接上以后，�
 }
 ```
 
-- 三个工具。`list_devices` 列出已配对的设备。`send_text` 发文字。`send_file` 发文件。
-- `device` 写设备名或名字的一部分，只有一台已配对的设备时可以省略。`path` 写绝对路径，开头的 `~` 可以展开。
-- `send_text` 和 `send_file` 要等对方收到才返回。`timeoutMs` 是等一次调用最长多久，默认 30 秒，传大文件时不够，所以上面写成了 10 分钟。
-- RemoteSync 应用没打开时，工具调用会回报「RemoteSync 没有运行」。先打开应用再试。
+- Three tools. `list_devices` lists paired devices. `send_text` sends text. `send_file` sends a file.
+- `device` takes a device name or part of one. Leave it out when only one paired device exists. `path` takes an absolute path, and a leading `~` is expanded.
+- `send_text` and `send_file` return only after the other side has received. `timeoutMs` is how long one call may take. The default is 30 seconds, which is not enough for large files, so it is set to 10 minutes above.
+- When the RemoteSync app is not open, a tool call reports "RemoteSync 没有运行" (RemoteSync is not running). Open the app and try again.
 
-## 小米设备上要保持接收
+## Keep receiving on Xiaomi devices
 
-- 在 RemoteSync 的设置里点「请求忽略电池优化」。或者在系统设置里把 RemoteSync 的省电策略改成「无限制」。
-- 允许 RemoteSync 自启动。否则重启后要手动打开一次才开始接收。
-- 在最近任务里把 RemoteSync 锁定，免得一键清理时被杀掉。
+- In RemoteSync's settings, tap **请求忽略电池优化** (Request to ignore battery optimization). Or set RemoteSync's battery saver policy to "No restrictions" (无限制) in the system settings.
+- Allow RemoteSync to start itself. Otherwise you have to open it once by hand after each reboot before it starts receiving.
+- Lock RemoteSync in Recents, so a one-tap clean-up does not kill it.
 
-## 这一版不做的
+## Not in this version
 
-文件夹打包、命令行工具（AI 代发走 MCP，不需要命令行）、Mac 上的分享扩展、已读回执、自动重发、历史搜索、直接粘贴图片。
+Folder packing, a command-line tool (AI sending goes through MCP, so none is needed), a share extension on the Mac, read receipts, automatic retries, history search, and pasting images directly.
 
-## 目录
+## Layout
 
-```
-design/SPEC.md   需求、线协议、架构、设计规范的唯一事实源
-design/BACKLOG.md 还没做的功能清单，每项带现状、做法和来源
-mac/             Mac 端，SwiftPM
-android/         Android 端，Gradle
-AGENTS.md        给 AI 代理的工作规则，mac/ 与 android/ 下各有一份
-.zcode/config.json   这个仓库自己的 ZCode 配置，注册了 RemoteSync 的 MCP server，在这个仓库里开的会话自动连上
-.agents/skills/  pstack skill 集合
-```
+| Path | What it holds |
+| --- | --- |
+| `design/SPEC.md` | The single source of truth for requirements, the wire protocol, architecture, and design rules |
+| `design/BACKLOG.md` | Features not built yet, each with the current state, the approach, and where it came from |
+| `mac/` | The Mac app, SwiftPM |
+| `android/` | The Android app, Gradle |
+| `AGENTS.md` | Working rules for AI agents. `mac/` and `android/` have one each |
+| `.zcode/config.json` | ZCode config for this repository. It registers the RemoteSync MCP server, so sessions opened in this repository connect automatically |
+| `.agents/skills/` | The pstack skill set |
+
+## License
+
+RemoteSync is released under the [MIT License](LICENSE). The pstack skills under `.agents/skills/` keep their own MIT terms, see [`.agents/skills/pstack-LICENSE`](.agents/skills/pstack-LICENSE).

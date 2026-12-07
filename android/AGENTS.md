@@ -99,7 +99,7 @@ zsh android/scripts/verify-device.sh [adb 序列号]   # 接收端回归，应�
 - 只在新界面需要坐标时才截图：`adb exec-out screencap -p > 屏幕.png`，再用 `sips -Z 1400` 缩小。分屏时用户的应用在另一半，只裁应用那一半看：`sips -c 2272 1704 --cropOffset 0 1704`。1400 宽的图换算成物理坐标乘 2.434。
 - 输入法是豆包拼音，`input text` 可以直接输入。
 
-配对、文字、文件的验收步骤见 `README.md` 的「联调验收」。扫码要人把摄像头对准 Mac 的屏幕，adb 替代不了。
+配对、文字、文件的验收步骤见 `README.zh-CN.md` 的「联调验收」。扫码要人把摄像头对准 Mac 的屏幕，adb 替代不了。
 
 ## 界面截图
 
