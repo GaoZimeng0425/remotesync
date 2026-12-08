@@ -40,7 +40,7 @@ import kotlin.time.Duration.Companion.seconds
 class TimeoutError(message: String = "等了太久条件还没满足") : IOException(message)
 
 /** 与 SQLite 版语义一致：同一个 id 只留一条 */
-class MemoryArchive : MessageArchive {
+open class MemoryArchive : MessageArchive {
     private val counter = MutableStateFlow(0L)
     override val changes: StateFlow<Long> = counter.asStateFlow()
     private var rows = mutableListOf<Message>()
@@ -90,12 +90,12 @@ class FakeConfig(deviceName: String = "接收方", port: Int = LocalConfig.DEFAU
 }
 
 /** 一个接收方：隔离的数据目录、真实的业务逻辑，需要时再起真实的 Ktor 服务端 */
-class Harness(deviceName: String = "接收方") {
+class Harness(deviceName: String = "接收方", messages: MemoryArchive = MemoryArchive()) {
     val root: File = Files.createTempDirectory("remotesync-test-").toFile()
     val paths = AppPaths(File(root, "data")).also { it.prepare() }
     val config = FakeConfig(deviceName)
     val peers = PeerStore(paths.peersFile)
-    val messages = MemoryArchive()
+    val messages = messages
     val pairing = PairingCoordinator { true }
     val receiver = Receiver(config, peers, messages, paths).apply { pairApprover = pairing }
     private var server: ReceiveServer? = null

@@ -62,14 +62,16 @@ class Graph(context: Context) {
 
     /** 前台服务每次被拉起都会调用，重复调用没有副作用 */
     fun start() {
-        if (hooked.compareAndSet(false, true)) {
+        val firstStart = hooked.compareAndSet(false, true)
+        if (firstStart) {
             receiver.onReceived = { message ->
                 scope.launch { if (!isForeground) notify(message) }
             }
         }
         scope.launch {
             server.start()
-            sender.requeueInterrupted()
+            // 重投只补进程重启前没发完的。服务每被拉起一次都投的话，还在传的会被并发再传一份
+            if (firstStart) sender.requeueInterrupted()
         }
     }
 
