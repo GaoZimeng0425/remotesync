@@ -62,6 +62,7 @@ import Testing
         #expect(Links.find(in: "www.EXAMPLE.com/Path").map(\.url.absoluteString) == ["https://www.EXAMPLE.com/Path"])
         #expect(Links.find(in: "visit WWW.example.com now").map(\.url.absoluteString) == ["https://WWW.example.com"])
         #expect(Links.find(in: "https://example.com/a?b=1#c").map(\.url.absoluteString) == ["https://example.com/a?b=1#c"])
+        #expect(Links.find(in: "HTTP://EXAMPLE.COM/A").map(\.url.absoluteString) == ["http://EXAMPLE.COM/A"])
         #expect(Links.find(in: "看下 `https://example.com/foo` 这个链接").map(\.url.absoluteString) == ["https://example.com/foo"])
     }
 

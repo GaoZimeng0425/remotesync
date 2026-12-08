@@ -292,6 +292,7 @@ class LinksTest {
         assertEquals(listOf("https://www.EXAMPLE.com/Path"), Links.find("www.EXAMPLE.com/Path").map { it.url })
         assertEquals(listOf("https://WWW.example.com"), Links.find("visit WWW.example.com now").map { it.url })
         assertEquals(listOf("https://example.com/a?b=1#c"), Links.find("https://example.com/a?b=1#c").map { it.url })
+        assertEquals(listOf("http://EXAMPLE.COM/A"), Links.find("HTTP://EXAMPLE.COM/A").map { it.url })
         assertEquals(listOf("https://example.com/foo"), Links.find("看下 `https://example.com/foo` 这个链接").map { it.url })
     }
 

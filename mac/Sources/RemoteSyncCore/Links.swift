@@ -65,9 +65,11 @@ public enum Links {
         let kept = trimmingTail(cuttingGluedText(scalars, hostOffset: hostOffset))
         // 去末尾标点时开头那个点也可能被去掉，前缀都不完整就没有主机
         guard kept.count > hostOffset, !afterHost.contains(kept[kept.startIndex + hostOffset]) else { return nil }
-        let address = String(String.UnicodeScalarView(kept))
-        guard let url = URL(string: bare ? "https://" + address : address) else { return nil }
-        return (address.utf16.count, url)
+        let body = String(String.UnicodeScalarView(kept[(kept.startIndex + (bare ? 0 : hostOffset - 3))...]))
+        // 方案不分大小写，规范写法是小写。Android 的系统按小写的找应用，Mac 上系统也不会替它改，所以认出来就改成小写
+        let address = bare ? "https://" + body : String(String.UnicodeScalarView(kept[..<(kept.startIndex + hostOffset - 3)])).lowercased() + body
+        guard let url = URL(string: address) else { return nil }
+        return (bare ? body.utf16.count : address.utf16.count, url)
     }
 
     /// 主机以 ASCII 开头时，贴在它后面的非 ASCII 文字不算网址；以非 ASCII 开头的是中文域名，不动

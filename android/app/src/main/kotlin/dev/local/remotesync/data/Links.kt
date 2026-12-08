@@ -36,7 +36,8 @@ object Links {
         val kept = trimmingTail(cuttingGluedText(found, start))
         if (start >= kept.length || kept[start] in "/?#") return null
         val bare = kept.startsWith("www.", ignoreCase = true)
-        return kept to if (bare) "https://$kept" else kept
+        // 方案不分大小写，规范写法是小写。系统的应用按小写的找，交给它以前改过来
+        return kept to if (bare) "https://$kept" else kept.take(start - 3).lowercase() + kept.substring(start - 3)
     }
 
     /** 主机从哪开始：www. 之后，或者方案后面的 // 之后 */
