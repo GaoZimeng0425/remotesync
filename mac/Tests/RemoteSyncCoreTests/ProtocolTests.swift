@@ -61,7 +61,7 @@ import Testing
     @Test(arguments: [
         "100.109.120.118", "100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::be2d:7877",
         "127.0.0.1", "::1", "::ffff:100.109.120.118", "::ffff:646d:7876", "[fd7a:115c:a1e0::1]",
-        "fd7a:115c:a1e0::1%en0", " 100.64.0.1 ",
+        "fd7a:115c:a1e0::1%en0", " 100.64.0.1 ", "0:0:0:0:0:ffff:100.109.120.118",
     ])
     func allowsTailscaleAndLoopback(host: String) {
         #expect(NetPolicy.isAllowed(host: host))
@@ -89,6 +89,10 @@ import Testing
         ("0:0:0:0:0:0:0:0", "::"),
         ("fd7a:115c:a1e0:be2d:7877:0:0:0", "fd7a:115c:a1e0:be2d:7877::"),
         ("1:0:0:2:0:0:3:4", "1::2:0:0:3:4"),
+        ("0:0:0:0:0:ffff:127.0.0.1", "127.0.0.1"),
+        ("1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304"),
+        ("127.0.0.0001", "127.0.0.1"),
+        ("1:0:2:3:4:5:6:7", "1:0:2:3:4:5:6:7"),
     ])
     func canonicalAddress(input: String, expected: String) {
         #expect(NetPolicy.canonicalAddress(input) == expected)

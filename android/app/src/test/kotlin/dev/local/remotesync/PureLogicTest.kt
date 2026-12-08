@@ -96,7 +96,7 @@ class NetPolicyTest {
         val allowed = listOf(
             "100.109.120.118", "100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::be2d:7877",
             "127.0.0.1", "::1", "::ffff:100.109.120.118", "::ffff:646d:7876", "[fd7a:115c:a1e0::1]",
-            "fd7a:115c:a1e0::1%en0", " 100.64.0.1 ",
+            "fd7a:115c:a1e0::1%en0", " 100.64.0.1 ", "0:0:0:0:0:ffff:100.109.120.118",
         )
         for (host in allowed) assertTrue(host, NetPolicy.isAllowed(host))
     }
@@ -126,6 +126,10 @@ class NetPolicyTest {
             Triple("0:0:0:0:0:0:0:0", "::", "all zeros"),
             Triple("fd7a:115c:a1e0:be2d:7877:0:0:0", "fd7a:115c:a1e0:be2d:7877::", "trailing zeros"),
             Triple("1:0:0:2:0:0:3:4", "1::2:0:0:3:4", "tied runs take the first"),
+            Triple("0:0:0:0:0:ffff:127.0.0.1", "127.0.0.1", "dotted mapped without a gap"),
+            Triple("1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304", "dotted tail without a gap"),
+            Triple("127.0.0.0001", "127.0.0.1", "leading zeros in IPv4"),
+            Triple("1:0:2:3:4:5:6:7", "1:0:2:3:4:5:6:7", "single zero group is not compressed"),
         )
         for ((input, expected, name) in table) assertEquals(name, expected, NetPolicy.canonicalAddress(input))
     }

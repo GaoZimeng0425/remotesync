@@ -66,9 +66,12 @@ object NetPolicy {
         if (parts.size != 4) return null
         val bytes = ByteArray(4)
         for ((index, part) in parts.withIndex()) {
-            if (part.isEmpty() || part.length > 3 || part.any { it !in '0'..'9' }) return null
-            val value = part.toInt()
-            if (value > 255) return null
+            if (part.isEmpty() || part.any { it !in '0'..'9' }) return null
+            var value = 0
+            for (ch in part) {
+                value = value * 10 + (ch - '0')
+                if (value > 255) return null
+            }
             bytes[index] = value.toByte()
         }
         return Address.V4(bytes)
@@ -93,7 +96,11 @@ object NetPolicy {
             leadingText = head.substring(0, gap)
             trailingText = head.substring(gap + 2)
         }
-        if (embedded != null && trailingText.endsWith(':')) trailingText = trailingText.dropLast(1)
+        // 内嵌的 IPv4 占两组，它前面的冒号只是分隔符。没有 :: 时这个冒号留在前一段的末尾，也要去掉
+        if (embedded != null) {
+            if (leadingText.endsWith(':')) leadingText = leadingText.dropLast(1)
+            if (trailingText.endsWith(':')) trailingText = trailingText.dropLast(1)
+        }
 
         val leading = hexGroups(leadingText) ?: return null
         val trailing = hexGroups(trailingText) ?: return null
@@ -157,8 +164,8 @@ object NetPolicy {
         }
         // 没有连续两组以上的零就不压缩
         if (runLength < 2) return groups.joinToString(":") { it.toString(16) }
-        // inet_ntop 对 ::a.b.c.d 与 ::ffff:a.b.c.d 两段按点分输出
-        if (runStart == 0 && (runLength == 6 || (runLength == 5 && groups[5] == 0xffff))) {
+        // inet_ntop 对 ::a.b.c.d 这一段按点分输出。::ffff:a.b.c.d 是 IPv4 映射地址，到不了这里
+        if (runStart == 0 && runLength == 6) {
             return "::" + dotted(bytes.copyOfRange(12, 16))
         }
         val head = groups.take(runStart).joinToString(":") { it.toString(16) }
