@@ -29,6 +29,12 @@ struct RenderProbe {
         for message in [
             Message(peerID: pad.id, direction: .received, kind: .text, text: "在吗？帮我把刚才那个 PDF 发我一下", createdAt: now - 55 * minute),
             Message(peerID: pad.id, direction: .sent, kind: .text, text: "在，稍等", createdAt: now - 54 * minute, state: .delivered),
+            Message(peerID: pad.id, direction: .received, kind: .text, text: "回放在这：https://example.com/replay/42?t=90，看完告诉我。", createdAt: now - 53 * minute),
+            Message(peerID: pad.id, direction: .sent, kind: .text, text: "好，场地在 www.example-court.com/pitch-7，别迟到。", createdAt: now - 52 * minute, state: .delivered),
+            // 没有断开点的长网址，看它在气泡里怎么折行
+            Message(peerID: pad.id, direction: .sent, kind: .text, text: "https://github.com/apple/swift-nio/blob/main/Sources/NIOHTTP1/HTTPTypes.swift#L123-L456", createdAt: now - 51 * minute, state: .delivered),
+            // 网址后面贴着零宽连接符时，留下来的末尾断在一个字的中间，看气泡拼不拼得出这一段
+            Message(peerID: pad.id, direction: .received, kind: .text, text: "https://example.com/mi\u{200C}xo", createdAt: now - 50 * minute),
             Message(peerID: pad.id, direction: .sent, kind: .text, text: long, createdAt: now - 30 * minute, state: .delivered),
             Message(peerID: pad.id, direction: .sent, kind: .text, text: "这条发不出去", createdAt: now - 25 * minute, state: .failed(message: "对方没有回应")),
             Message(peerID: pad.id, direction: .received, kind: .file, fileName: "截图 2026-12-05 09.41.07.png", mimeType: "image/png", fileSize: 348_212, createdAt: now - 5 * minute),

@@ -5,6 +5,7 @@ import dev.local.remotesync.data.FileName
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.Ids
 import dev.local.remotesync.data.InfoResponse
+import dev.local.remotesync.data.Links
 import dev.local.remotesync.data.LocalConfig
 import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.PairRequest
@@ -223,3 +224,74 @@ class AddressInputTest {
         }
     }
 }
+
+/** 与 Mac 端 LinksTests.swift 是同一组用例，两端各跑一遍 */
+class LinksTest {
+    @Test
+    fun findsWebAddresses() {
+        val table = listOf(
+            "看这个 https://example.com/a?b=1#c 不错" to listOf("https://example.com/a?b=1#c"),
+            "HTTP://EXAMPLE.COM/A" to listOf("HTTP://EXAMPLE.COM/A"),
+            "www.EXAMPLE.com/Path" to listOf("www.EXAMPLE.com/Path"),
+            "visit WWW.example.com now" to listOf("WWW.example.com"),
+            "看www.example.com" to listOf("www.example.com"),
+            "https://example.com/a\n第二行 www.example.org/b" to listOf("https://example.com/a", "www.example.org/b"),
+            "https://example.com/a（备注）" to listOf("https://example.com/a"),
+            "https://example.com/a。" to listOf("https://example.com/a"),
+            "https://example.com/a！" to listOf("https://example.com/a"),
+            "它说：https://example.com。" to listOf("https://example.com"),
+            "https://example.com/\"quoted\"" to listOf("https://example.com/"),
+            "https://example.com/<tag>" to listOf("https://example.com/"),
+            "https://en.wikipedia.org/wiki/Foo_(bar)" to listOf("https://en.wikipedia.org/wiki/Foo_(bar)"),
+            "(https://example.com/a_(b))" to listOf("https://example.com/a_(b)"),
+            "https://example.com/path." to listOf("https://example.com/path"),
+            "see www.example.com, then" to listOf("www.example.com"),
+            "https://example.com/a))." to listOf("https://example.com/a"),
+            "https://example.com/a'b" to listOf("https://example.com/a'b"),
+            "https://example.com/a,b" to listOf("https://example.com/a,b"),
+            "中文https://example.com中文" to listOf("https://example.com"),
+            "https://example.com拿去/以后" to listOf("https://example.com"),
+            "https://例子.测试/路径" to listOf("https://例子.测试/路径"),
+            "www.例子.测试/路径" to listOf("www.例子.测试/路径"),
+            "https://zh.wikipedia.org/wiki/中文页面" to listOf("https://zh.wikipedia.org/wiki/中文页面"),
+            "https://[2606:4700:4700::1111]/a" to listOf("https://[2606:4700:4700::1111]/a"),
+            "https://example.com:8080/p?q=~_-.%20" to listOf("https://example.com:8080/p?q=~_-.%20"),
+            "https://example.com/x😀尾巴" to listOf("https://example.com/x"),
+            "回放在这：https://example.com/replay/42?t=90，看完告诉我。" to listOf("https://example.com/replay/42?t=90"),
+            "好，场地在 www.example-court.com/pitch-7，别迟到。" to listOf("www.example-court.com/pitch-7"),
+            "https://a.com和https://b.com" to listOf("https://a.com", "https://b.com"),
+            "www.a.com和www.b.org" to listOf("www.a.com", "www.b.org"),
+            "xhttps://a.com和https://b.com" to listOf("https://b.com"),
+            "https://example.com/a 和 https://example.com/a" to listOf("https://example.com/a", "https://example.com/a"),
+            "https://example.com/mi\u200Cxo" to listOf("https://example.com/mi"),
+            "https://example.com/क\u200Dष尾" to listOf("https://example.com/क"),
+            "https://a.com/x\u200C和https://b.com" to listOf("https://a.com/x", "https://b.com"),
+            "https://a\u0301b.com和https://b.org" to listOf("https://a", "https://b.org"),
+            "https://a\u0301\u200Cb和https://b.org" to listOf("https://a", "https://b.org"),
+            "https://example.co\u0301m/x和https://b.org" to listOf("https://example.co", "https://b.org"),
+        )
+        for ((text, expected) in table) assertEquals(text, expected, text.links())
+    }
+
+    /** 以 www. 开头的补上 https://，其余照原样打开 */
+    @Test
+    fun opensWhatWasFound() {
+        assertEquals(listOf("https://www.EXAMPLE.com/Path"), Links.find("www.EXAMPLE.com/Path").map { it.url })
+        assertEquals(listOf("https://WWW.example.com"), Links.find("visit WWW.example.com now").map { it.url })
+        assertEquals(listOf("https://example.com/a?b=1#c"), Links.find("https://example.com/a?b=1#c").map { it.url })
+    }
+
+    @Test
+    fun leavesEverythingElseAlone() {
+        val texts = listOf(
+            "", "example.com", "foo@example.com", "mailto:foo@example.com",
+            "ftp://example.com/file", "file:///tmp/a.txt", "ssh://user@host/repo.git", "javascript:alert(1)",
+            "http://", "www.", "https://?x", "https:///path", "www./path",
+            "somewww.example.com", "awww.png", "web.www.example.com", "x_www.example.com", "ahttps://example.com",
+            "192.168.1.5", "hello.world", "v1.2.3",
+        )
+        for (text in texts) assertTrue(text, Links.find(text).isEmpty())
+    }
+}
+
+private fun String.links(): List<String> = Links.find(this).map { substring(it.start, it.end) }

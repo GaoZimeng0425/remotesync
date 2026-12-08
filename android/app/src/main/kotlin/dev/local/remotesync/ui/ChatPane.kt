@@ -73,11 +73,20 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chrisbanes.haze.HazeState
+import dev.local.remotesync.data.Links
 import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageKind
@@ -168,6 +177,7 @@ private fun ChatPaneContent(peer: Peer, viewModel: AppViewModel, onBack: (() -> 
                     fraction = progress[message.id],
                     onRetry = { viewModel.retry(message.id) },
                     onOpen = { openFile(context, viewModel.openIntent(message)) },
+                    onOpenLink = { openLink(context, it) },
                 )
             }
         }
@@ -195,6 +205,15 @@ private fun openFile(context: Context, intent: Intent?) {
     }
 }
 
+/** 文字气泡里点的网址交给系统打开，默认是浏览器 */
+private fun openLink(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+    } catch (none: ActivityNotFoundException) {
+        Toast.makeText(context, "没有能打开这个链接的应用", Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
 private fun DaySeparator(createdAt: Long) {
     Text(
@@ -207,7 +226,13 @@ private fun DaySeparator(createdAt: Long) {
 }
 
 @Composable
-private fun MessageRow(message: Message, fraction: Float?, onRetry: () -> Unit, onOpen: () -> Unit) {
+private fun MessageRow(
+    message: Message,
+    fraction: Float?,
+    onRetry: () -> Unit,
+    onOpen: () -> Unit,
+    onOpenLink: (String) -> Unit,
+) {
     val sent = message.direction == MessageDirection.SENT
     val copy = rememberTextCopier()
     val glass = if (sent) Palette.glassSent else Palette.glassReceived
@@ -221,7 +246,7 @@ private fun MessageRow(message: Message, fraction: Float?, onRetry: () -> Unit, 
             Box(Modifier.weight(4f), contentAlignment = if (sent) Alignment.CenterEnd else Alignment.CenterStart) {
                 val shape = Metrics.bubbleShape
                 if (message.kind == MessageKind.TEXT) {
-                    TextBubble(message, fraction, glass, shape, onCopy = { copy(message.text.orEmpty()) }, text = { BubbleText(message) })
+                    TextBubble(message, fraction, glass, shape, onCopy = { copy(message.text.orEmpty()) }, text = { BubbleText(message, onOpenLink) })
                 } else {
                     FileBubble(message, fraction, glass, shape, onOpen)
                 }
@@ -256,15 +281,35 @@ private fun MessageRow(message: Message, fraction: Float?, onRetry: () -> Unit, 
 
 /** 气泡里的文字。给右下角的状态和时间让出一条位置，折行后每一行的末尾都不压到它们 */
 @Composable
-private fun BubbleText(message: Message) {
+private fun BubbleText(message: Message, onOpenLink: (String) -> Unit) {
     // 给右下角的状态和时间让出一条位置，折行后每一行的末尾都不压到它们
     val slot = if (message.direction == MessageDirection.SENT) Metrics.metaSlotSent else Metrics.metaSlotReceived
     val ink = if (message.direction == MessageDirection.SENT) Palette.onLight else Palette.textPrimary
-    val text: @Composable () -> Unit = { Text(message.text.orEmpty(), style = Type.body, color = ink) }
+    // 认网址要跑正则，正文和气泡没变就不重新认
+    val body = remember(message.text, message.direction) { linkable(message.text.orEmpty(), ink, onOpenLink) }
+    val text: @Composable () -> Unit = { Text(body, style = Type.body, color = ink) }
     // 让位的那一条放在盒子的内边距上，不进选中区。放进选中区的话，点它会落到选中容器，点不到旁边复制键伸过来的触达区
     Box(Modifier.padding(end = slot)) {
         // 收到的文字要能选中复制；自己发的选中会和长按菜单抢手势，不开
         if (message.direction == MessageDirection.SENT) text() else SelectionContainer { text() }
+    }
+}
+
+/** 文字里的网址带下划线，点了交给 onOpenLink。界面里没有彩色，两种气泡里都用正文的字色 */
+private fun linkable(text: String, ink: Color, onOpenLink: (String) -> Unit): AnnotatedString {
+    // 按住时也写明同一种，链接的颜色只跟气泡走，不交给默认样式
+    val look = SpanStyle(color = ink, textDecoration = TextDecoration.Underline)
+    val styles = TextLinkStyles(style = look, pressedStyle = look)
+    return buildAnnotatedString {
+        var cursor = 0
+        for (match in Links.find(text)) {
+            append(text.substring(cursor, match.start))
+            withLink(LinkAnnotation.Clickable(tag = match.url, styles = styles, linkInteractionListener = { onOpenLink(match.url) })) {
+                append(text.substring(match.start, match.end))
+            }
+            cursor = match.end
+        }
+        append(text.substring(cursor))
     }
 }
 

@@ -37,7 +37,7 @@ internal fun testGraph(): Graph = (RuntimeEnvironment.getApplication() as Remote
 internal fun testViewModel(): AppViewModel = AppViewModel(testGraph())
 
 /**
- * 造一套假环境：三台设备，第一台 [extra] + 6 条各种状态的消息，跨三天。
+ * 造一套假环境：三台设备，第一台 [extra] + 7 条各种状态的消息，跨三天。
  * 后补的 [extra] 条都是对方发来的文字，最后一条的正文是 [LAST_MESSAGE]。
  */
 internal const val LAST_MESSAGE = "最后一条消息"
@@ -88,8 +88,15 @@ internal fun seedGraph(extra: Int = 0): Peer {
         )
         graph.messages.append(
             Message(
+                id = "render-m1b", peerId = mac.id, direction = MessageDirection.RECEIVED,
+                kind = MessageKind.TEXT, text = "回放在这：https://example.com/replay/42?t=90，看完告诉我。",
+                createdAt = yesterday + minute, receivedAt = yesterday + minute, state = MessageState.DELIVERED,
+            )
+        )
+        graph.messages.append(
+            Message(
                 id = "render-m2", peerId = mac.id, direction = MessageDirection.SENT,
-                kind = MessageKind.TEXT, text = "好，老时间见。顺便把上一场的比分截个图给我。",
+                kind = MessageKind.TEXT, text = "好，老时间见。场地在 www.example-court.com/pitch-7，顺便把上一场的比分截个图给我。",
                 createdAt = yesterday + 2 * minute, state = MessageState.DELIVERED,
             )
         )

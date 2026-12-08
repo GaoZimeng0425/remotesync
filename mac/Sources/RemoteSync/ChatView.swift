@@ -160,12 +160,33 @@ struct MessageRow: View {
     @ViewBuilder private var bubble: some View {
         switch message.kind {
         case .text:
-            Text(message.text ?? "")
+            Text(messageText)
                 .textSelection(.enabled)
                 .bubbleStyle(sent: isSent)
         case .file:
             FileBubble(message: message, progress: progress)
         }
+    }
+
+    /// 文字里的网址标成可点的。系统把链接画成强调色，发出的气泡底也是强调色，
+    /// 所以发出的那条里链接改用正文的字色，靠下划线和正文区分
+    private var messageText: AttributedString {
+        let source = message.text ?? ""
+        var result = AttributedString()
+        var rest = source[...]
+        for match in Links.find(in: source) {
+            result.append(AttributedString(rest[..<match.range.lowerBound]))
+            var link = AttributedString(rest[match.range])
+            link.link = match.url
+            if isSent {
+                link.foregroundColor = Theme.onSent
+                link.underlineStyle = .single
+            }
+            result.append(link)
+            rest = rest[match.range.upperBound...]
+        }
+        result.append(AttributedString(rest))
+        return result
     }
 
     @ViewBuilder private var statusSymbol: some View {
