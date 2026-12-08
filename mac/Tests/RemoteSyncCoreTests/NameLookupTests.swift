@@ -16,4 +16,9 @@ import Testing
     @Test func unknownNameThrows() async {
         await #expect(throws: (any Error).self) { _ = try await NameLookup.addresses(of: "no-such-host.invalid.") }
     }
+
+    @Test func blankNamesThrow() async {
+        await #expect(throws: (any Error).self) { _ = try await NameLookup.addresses(of: "") }
+        await #expect(throws: (any Error).self) { _ = try await NameLookup.addresses(of: "  ") }
+    }
 }

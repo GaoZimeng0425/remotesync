@@ -9,6 +9,8 @@ object NameLookup {
     @Throws(UnknownHostException::class)
     fun addresses(host: String): List<String> {
         val text = host.trim()
+        // 空名字交给解析器，它按约定给出回环地址
+        if (text.isEmpty()) throw UnknownHostException("地址是空的")
         if (NetPolicy.isIPAddress(text)) return listOf(NetPolicy.canonicalAddress(text))
         return InetAddress.getAllByName(text).mapNotNull { it.hostAddress }.map(NetPolicy::canonicalAddress).distinct().sorted()
     }

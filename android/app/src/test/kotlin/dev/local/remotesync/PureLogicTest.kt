@@ -331,6 +331,12 @@ class NameLookupTest {
     fun unknownNameThrows() {
         assertThrows(UnknownHostException::class.java) { NameLookup.addresses("no-such-host.invalid.") }
     }
+
+    @Test
+    fun blankNamesThrow() {
+        assertThrows(UnknownHostException::class.java) { NameLookup.addresses("") }
+        assertThrows(UnknownHostException::class.java) { NameLookup.addresses("  ") }
+    }
 }
 
 private fun String.links(): List<String> = Links.find(this).map { substring(it.start, it.end) }

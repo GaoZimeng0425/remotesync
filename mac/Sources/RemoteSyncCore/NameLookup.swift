@@ -1,4 +1,5 @@
 import Darwin
+import Dispatch
 
 /// 域名换地址。收消息时按来源地址认对端，手填的又是域名时，发起方要把对方的 IP 一起记下
 public enum NameLookup {
@@ -6,7 +7,12 @@ public enum NameLookup {
     public static func addresses(of host: String) async throws -> [String] {
         let name = host.trimmingCharacters(in: .whitespacesAndNewlines)
         if NetPolicy.isIPAddress(name) { return [NetPolicy.canonicalAddress(name)] }
-        return try await Task.detached(priority: .userInitiated) { try lookup(name) }.value
+        // getaddrinfo 会一直阻塞到有结果。放到 GCD 的队列上，别占着 Swift 并发那几个协作线程
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try lookup(name) })
+            }
+        }
     }
 
     private static func lookup(_ name: String) throws -> [String] {

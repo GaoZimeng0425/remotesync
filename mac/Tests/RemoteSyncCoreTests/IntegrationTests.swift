@@ -130,6 +130,20 @@ import Testing
         #expect(initiator.messages.messages.map(\.text) == ["你好甲"])
     }
 
+    @Test func pairingResolvesTheNameWhenTheListHasNoAddress() async throws {
+        let initiator = try Harness(deviceName: "甲")
+        let responder = try Harness(deviceName: "乙")
+        let a = try await startServer(initiator)
+        let b = try await startServer(responder)
+        defer { Task { await a.server.stop(); await b.server.stop() } }
+        responder.service.pairApprover = ScriptedApprover(decision: true)
+
+        let stored = try await PeerClient.initiate(
+            host: "localhost", port: b.port, announcing: initiator.config.config, addresses: [], peers: initiator.peers
+        )
+        #expect(stored.addresses?.contains("127.0.0.1") == true)
+    }
+
     @Test func senderTrimsRecordsStatesAndExplainsRejection() async throws {
         let host = try Harness(deviceName: "甲")
         let a = try await startServer(host)

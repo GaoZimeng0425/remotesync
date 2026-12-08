@@ -74,9 +74,10 @@ public struct PeerClient: Sendable {
         guard (1 ... 65_535).contains(response.port), Tokens.looksValid(response.token) else {
             throw SendFailure.incompleteReply
         }
-        // 解析不了就照旧只记域名：对方那边已经存下了这边，这边不能因为查不到地址就不存
+        // 解析不了就照旧只记域名：对方那边已经存下了这边，这边不能因为查不到地址就不存。
+        // 从列表里选的设备可能一个地址都没带，那就和手填的一样去解析
         let known: [String]
-        if let addresses {
+        if let addresses, !addresses.isEmpty {
             known = addresses
         } else {
             known = (try? await NameLookup.addresses(of: host)) ?? []
