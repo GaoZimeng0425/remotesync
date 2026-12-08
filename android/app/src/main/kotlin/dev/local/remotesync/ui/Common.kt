@@ -455,6 +455,24 @@ fun ConfirmDialog(
     )
 }
 
+/** 居中的提示框：和确认框同一张玻璃，只说一件事，底部只有一个键 */
+@Composable
+fun NoticeDialog(title: String, text: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.glass(Metrics.dialogShape, Palette.glassDialog),
+        title = { Text(title, style = Type.dialogTitle, color = Palette.textPrimary) },
+        text = { Text(text, style = Type.note, color = Palette.textSecondary) },
+        confirmButton = {
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                PrimaryButton("好", onDismiss, Modifier.weight(1f))
+            }
+        },
+        shape = Metrics.dialogShape,
+        containerColor = Color.Transparent,
+    )
+}
+
 /** 空态：居中的一行说明。带 detail 时它升成标题，说明放在下面；可以带一个操作 */
 @Composable
 fun EmptyState(text: String, modifier: Modifier = Modifier, detail: String? = null, action: (@Composable () -> Unit)? = null) {

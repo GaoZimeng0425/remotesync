@@ -6,11 +6,14 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.local.remotesync.net.ServerState
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -134,6 +137,22 @@ class RenderScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("移除「Mac mini」？").assertExists()
         compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/remove_dialog.png")
+    }
+
+    /** 移除后弹的提示框。渲的是存不下来的那一种，它带着原因，文字最长 */
+    @Config(qualifiers = "w1200dp-h800dp-mdpi")
+    @Test
+    fun `移除设备的提示框`() {
+        val graph = testGraph()
+        seedGraph()
+        // 把 peers.json 换成一个目录，对端列表写不进去
+        assertTrue(graph.paths.peersFile.delete())
+        assertTrue(graph.paths.peersFile.mkdirs())
+        compose.show { MainScreen(testViewModel(), openRequest = null) }
+        compose.onNodeWithText("Mac mini").performTouchInput { longClick() }
+        compose.onNodeWithText("移除").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("移除设备").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/remove_notice_dialog.png")
     }
 
     private fun chat(name: String, onBack: (() -> Unit)?, extra: Int = 0) {

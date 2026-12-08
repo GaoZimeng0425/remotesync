@@ -165,9 +165,11 @@ public final class PeerStore {
         try persist()
     }
 
+    /// 先写盘再改内存：写不下来时对端还留在列表里，移除设备的后半段靠它停在原地
     public func remove(id: UUID) throws {
-        peers.removeAll { $0.id == id }
-        try persist()
+        let remaining = peers.filter { $0.id != id }
+        try JSONFile.write(remaining, to: fileURL)
+        peers = remaining
     }
 
     private func persist() throws {
@@ -239,9 +241,11 @@ public final class MessageStore {
         try persist()
     }
 
+    /// 先写盘再改内存：写不下来时会话原样留着，移除设备走到一半能停在原地
     public func removeAll(peerID: UUID) throws {
-        messages.removeAll { $0.peerID == peerID }
-        try persist()
+        let remaining = messages.filter { $0.peerID != peerID }
+        try JSONFile.write(remaining, to: fileURL)
+        messages = remaining
     }
 
     private func persist() throws {

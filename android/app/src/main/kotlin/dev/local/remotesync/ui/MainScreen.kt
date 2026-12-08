@@ -80,6 +80,7 @@ fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?) {
     val pending by viewModel.pendingPairing.collectAsStateWithLifecycle()
     val selected by viewModel.selected.collectAsStateWithLifecycle()
     val paired by viewModel.paired.collectAsStateWithLifecycle()
+    val removalNotice by viewModel.removalNotice.collectAsStateWithLifecycle()
     val twoPane = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= Metrics.twoPaneMinWidth
 
     val single = rememberNavController()
@@ -170,6 +171,9 @@ fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?) {
             onDismiss = { removing = null },
             confirmDanger = true,
         )
+    }
+    removalNotice?.let { text ->
+        NoticeDialog(title = "移除设备", text = text, onDismiss = viewModel::dismissRemovalNotice)
     }
 }
 

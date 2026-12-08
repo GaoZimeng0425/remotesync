@@ -55,6 +55,8 @@ final class AppModel {
     private(set) var tailscaleError: String?
     var isAddingPeer = false
     var peerPendingRemoval: Peer?
+    /// 移除设备没移除干净时，弹给用户看的一句话
+    var removalNotice: String?
     // 附件按会话分桶：为甲挑的附件不会跟着切到乙的会话里被发出去
     private(set) var attachments: [UUID: [Attachment]] = [:]
     private(set) var composerErrors: [UUID: String] = [:]
@@ -190,19 +192,21 @@ final class AppModel {
         }
     }
 
-    func removePeer(_ peer: Peer) {
-        for message in messages.messages(for: peer.id) where message.direction == .received {
-            if let url = message.fileURL {
-                try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
-            }
+    /// 返回 nil 表示移除干净，否则是一句给用户看的话
+    func removePeer(_ peer: Peer) -> String? {
+        let left: [URL]
+        do {
+            left = try PeerRemoval.remove(peer, peers: peers, messages: messages)
+        } catch {
+            return "没能移除「\(peer.name)」：\(error.localizedDescription)。这台设备还留在列表里，可以稍后再试一次。"
         }
-        try? messages.removeAll(peerID: peer.id)
-        try? peers.remove(id: peer.id)
         attachments[peer.id] = nil
         composerErrors[peer.id] = nil
         if selectedPeerID == peer.id {
             selectedPeerID = peers.peers.first?.id
         }
+        guard !left.isEmpty else { return nil }
+        return "已移除「\(peer.name)」，但有 \(left.count) 个收到的文件没删掉。要腾出空间，可以在设置里点「收到的文件」旁边的「在访达中显示」，手动删除。"
     }
 
     // MARK: - 发送

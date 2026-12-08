@@ -54,7 +54,7 @@ struct ContentView: View {
         ) {
             Button("移除「\(model.peerPendingRemoval?.name ?? "")」及聊天记录", role: .destructive) {
                 if let peer = model.peerPendingRemoval {
-                    model.removePeer(peer)
+                    model.removalNotice = model.removePeer(peer)
                 }
                 model.peerPendingRemoval = nil
             }
@@ -63,6 +63,17 @@ struct ContentView: View {
             }
         } message: {
             Text("会话记录和收到的文件都会删掉，对方那边的记录不受影响。对方仍持有这台 Mac 的访问令牌，要彻底拒绝它，请在设置里重新生成令牌。")
+        }
+        .alert(
+            "移除设备",
+            isPresented: Binding(
+                get: { model.removalNotice != nil },
+                set: { if !$0 { model.removalNotice = nil } }
+            )
+        ) {
+            Button("好") { model.removalNotice = nil }
+        } message: {
+            Text(model.removalNotice ?? "")
         }
         .background {
             // 零尺寸，不挡任何点击

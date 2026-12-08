@@ -12,15 +12,16 @@ import dev.local.remotesync.data.AddressInput
 import dev.local.remotesync.data.FailureText
 import dev.local.remotesync.data.LocalConfig
 import dev.local.remotesync.data.Message
-import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.Peer
+import dev.local.remotesync.data.PeerRemoval
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.PeerClient
 import dev.local.remotesync.data.SendFailure
 import dev.local.remotesync.net.ServerState
 import dev.local.remotesync.net.SenderError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +68,9 @@ class AppViewModel(private val graph: Graph) : ViewModel() {
     /** 每成功配对一次加一，界面靠它关掉添加页 */
     private val pairedCount = MutableStateFlow(0)
 
+    /** 移除设备没移除干净时，弹给用户看的一句话 */
+    private val removalNoticeText = MutableStateFlow<String?>(null)
+
     val attachments: StateFlow<Map<String, List<PendingAttachment>>> = attachmentBuckets.asStateFlow()
     val sharedText: StateFlow<Map<String, String>> = sharedTexts.asStateFlow()
     val composerError: StateFlow<Map<String, String>> = composerErrors.asStateFlow()
@@ -74,6 +78,7 @@ class AppViewModel(private val graph: Graph) : ViewModel() {
     val pairingFailure: StateFlow<String?> = pairingError.asStateFlow()
     val pairingInProgress: StateFlow<Boolean> = isPairing.asStateFlow()
     val paired: StateFlow<Int> = pairedCount.asStateFlow()
+    val removalNotice: StateFlow<String?> = removalNoticeText.asStateFlow()
 
     val rows: StateFlow<List<PeerRow>> = combine(peers, graph.messages.changes) { list, _ ->
         val latest = graph.messages.latestForEachPeer()
@@ -184,17 +189,29 @@ class AppViewModel(private val graph: Graph) : ViewModel() {
 
     fun removePeer(peer: Peer) {
         viewModelScope.launch {
-            graph.messages.messages(peer.id)
-                .filter { it.direction == MessageDirection.RECEIVED }
-                .forEach { it.filePath?.let { path -> File(path).parentFile?.deleteRecursively() } }
-            graph.messages.removeAll(peer.id)
-            graph.peers.remove(peer.id)
-            attachmentBuckets.value[peer.id]?.forEach { it.file.delete() }
-            attachmentBuckets.update { it - peer.id }
-            sharedTexts.update { it - peer.id }
-            composerErrors.update { it - peer.id }
-            if (selectedPeerId.value == peer.id) selectedPeerId.value = graph.peers.peers.value.firstOrNull()?.id
+            removalNoticeText.value = try {
+                val left = PeerRemoval.remove(peer, graph.peers, graph.messages)
+                val pending = attachmentBuckets.value[peer.id].orEmpty()
+                withContext(Dispatchers.IO) { pending.forEach { it.file.delete() } }
+                attachmentBuckets.update { it - peer.id }
+                sharedTexts.update { it - peer.id }
+                composerErrors.update { it - peer.id }
+                if (selectedPeerId.value == peer.id) selectedPeerId.value = graph.peers.peers.value.firstOrNull()?.id
+                if (left.isEmpty()) {
+                    null
+                } else {
+                    "已移除「${peer.name}」，但有 ${left.size} 个收到的文件没删掉，仍占着一点存储空间，不影响使用。"
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (broken: Exception) {
+                "没能移除「${peer.name}」：${broken.message ?: broken.javaClass.simpleName}。这台设备还留在列表里，可以稍后再试一次。"
+            }
         }
+    }
+
+    fun dismissRemovalNotice() {
+        removalNoticeText.value = null
     }
 
     // MARK: - 文件与设置
