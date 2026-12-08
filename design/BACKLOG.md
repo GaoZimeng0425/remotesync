@@ -60,9 +60,13 @@
 
 ### F2 文字里的链接可点
 
-- 现状：两端的文字气泡都把消息当纯文本画，Mac 在 `ChatView.swift` 的 `MessageRow`，Android 在 `ChatPane.kt`。链接只能复制以后再贴到浏览器。
+- 现状（2026-12-08）：两端已实现，只差真机验收。认网址的口径在 SPEC §5.5，Mac 在 `RemoteSyncCore` 的 `Links.swift`，Android 在 `data` 的 `Links.kt`，两端的单测是同一组用例。Mac 的气泡把网址拼成带 `.link` 的 `AttributedString` 交给 `Text`，Android 用 `LinkAnnotation`，点了交给系统打开。联调验收里是第 13 步。
+- 没有照原计划用 `NSDataDetector`。2026-12-08 在 macOS 27.2 上实测，它把裸域名、邮箱、`ftp:`、`file:` 和自定义方案都认成链接，Android 那边对不齐；网址后面不加空格直接接中文时，中文被吞进主机，`中文https://example.com中文` 认出的链接打不开。现在两端各写一份同样的规则。
+- 待真机验收，下面都没有在真机上跑过。已经验过的有：两端认出的范围，Android 上点了交给系统的地址，两端两种气泡里链接的样子。
+  1. Mac 的文字气泡开着文字选择，点链接是不是直接打开，点了交给系统的地址对不对。
+  2. 两端发出的气泡里链接认不认得出来。都是和正文同色的字加下划线。
+  3. 没有浏览器能打开时，Android 提示「没有能打开这个链接的应用」。
 - 同类：KDE Connect 和 Pushbullet 把链接当单独的消息类型。我们不用加类型，在文字里认出链接就够。
-- 做法：Mac 用 `NSDataDetector` 找出链接的范围，拼成带 `.link` 的 `AttributedString` 交给 `Text`。Android 用 Compose 的 `LinkAnnotation`。两个 API 在当前系统版本上能不能用，动手时确认。
 - 验收：发一条带网址的文字，两端点它都用默认浏览器打开。长链接折行以后整条都能点。
 
 ### F3 删除单条消息、清空会话

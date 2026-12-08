@@ -13,7 +13,7 @@ Sources/RemoteSyncCore/           全部逻辑，与界面无关，可单测
   Router.swift                    端点路由、准入、鉴权
   HTTP.swift                      HTTPRequest、HTTPResponse、Receiving 协议
   HTTPServer.swift                SwiftNIO 接收服务端：请求头阶段做准入与验令牌，请求体流式写临时文件，空闲超时
-  PeerClient.swift                URLSession 发送客户端，带上传进度
+  PeerClient.swift                URLSession 发送客户端，带上传进度；initiate 发起配对并把对端存下来
   ReceiveService.swift            配对、收文字、收文件的业务逻辑；PairingCoordinator
   Sender.swift                    把文字和文件变成排队中的消息并后台送出，入队返回消息 ID；outcome(of:) 等到送达或失败
   Stores.swift                    AppPaths、ConfigStore、PeerStore、MessageStore、TransferProgress
@@ -23,6 +23,9 @@ Sources/RemoteSyncCore/           全部逻辑，与界面无关，可单测
   PairCode.swift                 配对二维码的内容与 JSON 拼装（SPEC §3.6）
   QrCode.swift                   CoreImage 出二维码
   Formatting.swift                时间与文件大小的格式化；TextPreview 给列表与提示条用的文字摘要与节选
+  Links.swift                     文字里的网址：认出的范围和点了打开的地址（SPEC §5.5），与 Android 的 `data/Links.kt` 是同一套规则
+  NameLookup.swift                域名换地址，发起配对时把对方的 IP 一起记进对端
+  PeerRemoval.swift               移除一台设备：先删收到的文件，再删会话，最后删对端
   AgentServer.swift               给 AI 用的 MCP 入口（SPEC §4.4）：JSON-RPC 的编解码与分发，应用进程和转发进程共用
   AgentTools.swift                三个工具的清单、参数解析、按名字挑设备（DevicePicker）、AgentBackend 协议
   AgentRunner.swift               应用进程里的执行者：挑设备、入队、等结果，把结果写成给 AI 看的一句话
@@ -31,8 +34,8 @@ Sources/RemoteSyncCore/           全部逻辑，与界面无关，可单测
   AgentForwarder.swift            `RemoteSync --mcp` 转发进程：stdin 每行一条 JSON-RPC，POST 给应用
 Sources/RemoteSync/               SwiftUI 界面，保持薄
   ArrivalNotice.swift             收到消息时弹在右上角的提示条，不抢焦点的 NSPanel
-Tests/RemoteSyncCoreTests/        138 个单测，含真实 NIO 服务端加 URLSession 的回环全链路
-Tests/RenderProbe/               界面离屏渲染探针，设了 REMOTESYNC_RENDER_DIR 才渲染
+Tests/RemoteSyncCoreTests/        145 个单测，含真实 NIO 服务端加 URLSession 的回环全链路
+Tests/RenderProbe/               界面离屏渲染探针，设了 REMOTESYNC_RENDER_DIR 才渲染、要经过 AppModel 的移除设备测试
 Resources/Info.plist、AppIcon.icns
 build.sh                          构建并组包
 scripts/assemble-app.sh           把 SwiftPM 产物组进 .app
@@ -47,7 +50,7 @@ scripts/make-icon.swift           生成图标，底色和图形与 Android 的�
 
 ```sh
 cd mac && swift build --product RemoteSync     # 编译
-cd mac && swift test                           # 单测，当前 139 个（Core 的 138 个加 RenderProbe 的 1 个，汇总分两行打印）
+cd mac && swift test                           # 单测，当前 151 个（Core 的 145 个加 RenderProbe 的 6 个，汇总分两行打印）
 cd mac && REMOTESYNC_RENDER_DIR=/tmp/remotesync-render swift test --filter RenderProbe   # 界面离屏渲成 PNG，浅色深色各一张
 zsh mac/build.sh                               # Debug 组包，产物 mac/build/RemoteSync.app
 zsh mac/build.sh --release                     # Release 组包
@@ -74,6 +77,9 @@ zsh mac/scripts/verify-app.sh                  # 真实应用回归，38 项；�
 - 主窗口的 `NSWindow` 由 `ContentView` 背后的 `MainWindowAnchor` 报给 `AppModel`。收到消息时问它 `isMiniaturized`：最小化的窗口看不见，要照常弹提示条。
 - `ConnectionHandler` 一个连接只有一个实例，逐请求的状态必须在每个请求头到来时清掉（`begin`）。Android 的 HTTP 客户端会复用连接，传完文件后下一个带请求体的请求还走这条连接。`HardeningTests.connectionStaysUsableAfterAnUpload` 守着这条。
 - `PairCode.json` 是手工拼的。系统的 `JSONEncoder` 在这台机器上不保证键的输出顺序，而扫描方按固定字面量做 golden 测试。
+- 文字里的网址两端用同一套认法（SPEC §5.5）。逻辑在 `RemoteSyncCore` 的 `Links.swift`，气泡在 `ChatView.swift` 的 `messageText` 里拼 `AttributedString`。改规则要连 Android 的 `data/Links.kt` 和两端的 `LinksTests`、`LinksTest` 一起改。Swift 的 `Regex` 不支持向后断言，也不是 `Sendable`，所以开头前面是不是紧挨着字母、数字或 `. / - _ +` 在代码里判，正则写在 `find(in:)` 里面现建。它还按字素簇认字符类，零宽的 ZWJ、ZWNJ 会跟着前一个字一起被吞进网址，Java 的正则不会，`cuttingFormatCharacters` 把两端截齐。正则是一口贪心咬到底的，裁掉不属于网址的部分以后要从留下的末尾接着找，否则 `https://a.com和https://b.com` 只认出前一个。裁开的末尾会断在一个字的中间，原字符串上这种位置的下标只能拿来切片，不能拿去按字取，所以后半段另起一个字符串做，长度按 UTF-16 的码元数折回去。主机那一段按码点判，不按字：分解的组合符号会带着前一个字母算成一个非 ASCII 的字，和 Android 按码元判的结果就不一样了。
+- 发起配对走 `PeerClient.initiate`，不要调了 `PeerClient.pair` 再自己存。对方发来的消息按来源地址认对端，手填的是域名时要把它的 IP 一起记进 `Peer.addresses`，否则一律 401。地址由 `NameLookup` 用 `getaddrinfo` 在后台线程解析，IP 字面量不查 DNS。解析不了就照旧只存域名，对方已经存下了这边，不能因为查不到地址就不存。这台 Mac 上 Tailscale 的 MagicDNS 名只解析出 IPv4（2026-12-08 实测，在线的设备也是），所以 `addresses` 里通常只有一条。`EndToEndTests.pairingByHostnameStillRecognizesThePeerLater` 守着这条。
+- 移除设备走 `PeerRemoval.remove`，顺序是文件、会话、对端。文件删不掉不挡住移除，返回没删掉的目录。`PeerStore.remove(id:)` 和 `MessageStore.removeAll(peerID:)` 先写盘再改内存，存不下来时抛错，对端还留在列表里，再移一次能接着做完；其余写盘的方法还是先改内存再落盘，没有动。结果由 `AppModel.removePeer` 翻成一句话存进 `removalNotice`，`ContentView` 用系统的提示框弹出来，排在确认框后面。`PeerRemovalTests` 守着这条，它放在 `RenderProbe` 目标里，因为要经过 `AppModel`。
 - 弹窗的内容高度控制在 450 上下。窗口最小只有 460 高、默认 600，更高的弹窗会伸到窗口外面。
 - `RemoteSync --mcp` 是 MCP 客户端经 stdio 拉起的转发进程，分流写在 `RemoteSyncApp.init()`。分流之前不许碰 `AppModel.shared`，那个实例会加载整个数据目录。转发进程只读 `control.json`，stdout 只许出协议行，日志一律不打。
 - 给 AI 用的工具逻辑都进 `RemoteSyncCore`。加一个工具只改 `AgentTool`，清单和参数解析在一处；执行写在 `AgentRunner`，界面层只负责起 `ControlServer`。加完同步 `AgentServerTests` 里的 `tools/list` 字面值和 `verify-app.sh`。

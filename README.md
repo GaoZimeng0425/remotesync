@@ -69,12 +69,13 @@ Pairing fails when the other app is not in the foreground. The message is "请�
 4. Send a text and a file from Android. Both show up on the Mac, and the file keeps its original name.
 5. Restart both apps. The history is still there.
 6. Scan the Mac's QR code from Android to start pairing. After you click Agree on the Mac, each side shows the other.
-7. Type the Mac's address on Android to start pairing. After you click Agree on the Mac, each side shows the other.
+7. Type the Mac's MagicDNS name (not its IP) on Android to start pairing. After you click Agree on the Mac, each side shows the other. Then send a text from the Mac. It shows up on Android as usual, with no message about a broken pairing.
 8. Send a text from Android while the Mac app is in the background. A banner appears in the top-right corner of the Mac screen, and the foreground app does not change. Click **复制** (Copy), paste somewhere, and the text you get is that message.
 9. The Mac's menu bar menu lists the message from the previous step. Click it, and the clipboard holds the full text.
 10. On Android, tap **复制** (Copy) next to a text message's timestamp, paste somewhere, and the text you get is that message.
 11. In the Android gallery, share a picture and pick RemoteSync. The app opens on the conversation with the picture in the pending attachments above the input. Nothing has reached the Mac yet. Tap Send, and the picture shows up on the Mac.
 12. After an AI assistant is connected to RemoteSync, tell it to send a file to a device. The other device receives it, and the Mac's conversation shows the file message. Quit the RemoteSync app and say it again. The AI reports "RemoteSync 没有运行" (RemoteSync is not running).
+13. Send a text with a web address from either side. Tap or click the address in the conversation on each side, and the default browser opens it. When Chinese text follows the address with no space in between, it is not part of the address.
 
 The receiving side does not have to be checked by hand. `zsh mac/scripts/verify-app.sh` starts the real app and exercises it with curl. All 38 checks passing means the Mac receiver and the entry point for AI assistants work. While the screen is locked the script cannot see the arrival banner, so it skips 3 checks. Then all 35 passing is fine. Quit the running app before you run the script, because that app holds the same port. Unit tests cover the same cases for the Android receiver. Run them on a computer with `cd android && ./gradlew :app:testDebugUnitTest`. After the app is installed on a real device, `zsh android/scripts/verify-device.sh` exercises it. The script only works on debug builds and has 17 checks. When the computer is already paired with the tablet, the check "an unpaired source is rejected" is skipped. Then all 16 passing means the receiver works.
 
