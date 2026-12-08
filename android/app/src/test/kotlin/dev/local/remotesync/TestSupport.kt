@@ -8,6 +8,7 @@ import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageArchive
 import dev.local.remotesync.data.MessageState
+import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.PeerStore
@@ -110,10 +111,11 @@ class Harness(deviceName: String = "接收方", messages: MemoryArchive = Memory
         discardLimit: Long = 16L shl 20,
         connectionIdle: Duration = 30.seconds,
         port: Int = 0,
+        admission: (String) -> Boolean = NetPolicy::isAllowed,
     ): ReceiveServer {
         // 端口默认传 0 由系统分配，免得和真实实例抢默认端口
         config.config = config.config.copy(port = port)
-        val started = ReceiveServer(config, receiver, paths, maxFileBytes, idleTimeout, discardLimit, connectionIdle)
+        val started = ReceiveServer(config, receiver, paths, maxFileBytes, idleTimeout, discardLimit, connectionIdle, admission)
         started.start()
         started.port?.let { config.config = config.config.copy(port = it) }
         server = started
@@ -193,8 +195,8 @@ class RawConnection(port: Int) : Closeable {
 
     fun send(text: String) = send(text.toByteArray(Charsets.UTF_8))
 
-    fun send(bytes: ByteArray) {
-        socket.getOutputStream().write(bytes)
+    fun send(bytes: ByteArray, offset: Int = 0, count: Int = bytes.size) {
+        socket.getOutputStream().write(bytes, offset, count)
     }
 
     /** 读到对方关连接为止；对方一直不关就抛 SocketTimeoutException */

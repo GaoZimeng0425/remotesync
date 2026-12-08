@@ -9,12 +9,15 @@ import dev.local.remotesync.net.ServerState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.IOException
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -122,6 +125,52 @@ class UploadHardeningTest {
             }
             // 断开可能先于响应送达，送达了就必须是 401
             if (leftover.isNotEmpty()) assertTrue(String(leftover, Charsets.US_ASCII).startsWith("HTTP/1.1 401"))
+            assertTrue(host.incomingFiles().isEmpty())
+            assertTrue(host.messages.all.isEmpty())
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
+    /** 来源不在准入网段（判词换成一律拒绝来演练）：回 403 之后，请求体同样最多照收 discardLimit 就断开 */
+    @Test
+    fun forbiddenOversizedBodyIsDiscardedUpToTheLimitThenClosed() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val server = host.startServer(discardLimit = 1 shl 10, admission = { false })
+            val total = 128L shl 20
+            val connection = RawConnection(server.port!!)
+            connection.send(uploadHead(host.config.config.token, total.toInt()))
+            // 对方不再收了以后，写会一直卡在内核缓冲区上。到点替它关掉，才数得出对方一共收了多少
+            val timedOut = AtomicBoolean(false)
+            val watchdog = Thread { runCatching { Thread.sleep(10_000); timedOut.set(true); connection.close() } }.apply { isDaemon = true }
+            watchdog.start()
+            val chunk = ByteArray(256 shl 10) { 0x41 }
+            var accepted = 0L
+            try {
+                while (accepted < total) {
+                    val count = minOf(chunk.size, (total - accepted).toInt())
+                    connection.send(chunk, count = count)
+                    accepted += count
+                }
+            } catch (closed: IOException) {
+                // 对方关了连接
+            }
+            watchdog.interrupt()
+            // 断开之前卡在两端内核缓冲区里的也算写成功了，最多几十 MiB；全收下的话是 total
+            assertTrue("403 之后照收了 $accepted 字节", accepted in 1L shl 10 until (32L shl 20))
+            assertFalse("对方停止照收之后没有断开连接，是看门狗替它关的", timedOut.get())
+            val leftover = try {
+                connection.readToEnd()
+            } catch (reset: SocketException) {
+                ByteArray(0)
+            } catch (timeout: SocketTimeoutException) {
+                fail("停止照收之后没有断开连接")
+                ByteArray(0)
+            }
+            // 断开可能先于响应送达，送达了就必须是 403
+            if (leftover.isNotEmpty()) assertTrue(String(leftover, Charsets.US_ASCII).startsWith("HTTP/1.1 403"))
             assertTrue(host.incomingFiles().isEmpty())
             assertTrue(host.messages.all.isEmpty())
         } finally {

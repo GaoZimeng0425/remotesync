@@ -64,6 +64,8 @@ class ReceiveServer(
     private val discardLimit: Long = 16L shl 20,
     /** 没有请求在进行时连接最多留多久。停发的上传要等到这个时间点才真正断开 */
     private val connectionIdle: Duration = 30.seconds,
+    /** 准入的判词。回环来源一律放行，单测把它换成一律拒绝，才走得到 403 那条路 */
+    private val admits: (String) -> Boolean = NetPolicy::isAllowed,
 ) {
     private val lock = Mutex()
     private var engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
@@ -117,12 +119,13 @@ class ReceiveServer(
         val isUpload = method == "POST" && path == Router.filesPath
         val isSmallBody = method == "POST" && (path == Router.pairPath || path == Router.messagesPath)
 
-        // 来源不在准入网段：回 403 就完，剩下的请求体交给引擎丢弃
-        if (!NetPolicy.isAllowed(probe.remoteAddress ?: "")) {
+        val body = request.receiveChannel()
+        // 来源不在准入网段：回 403 就完。剩下的请求体不能交给引擎丢，它丢起来没有上限
+        if (!admits(probe.remoteAddress ?: "")) {
             respond(Response.error(ProtocolError.ForbiddenNetwork))
+            discardLeftovers(body)
             return
         }
-        val body = request.receiveChannel()
         // 文件上传在请求头阶段验令牌：不过就回 401，请求体照收但丢弃，一个字节都不落盘
         if (isUpload && !receiver.authorize(probe.bearerToken ?: "")) {
             respond(Response.error(ProtocolError.Unauthorized))
