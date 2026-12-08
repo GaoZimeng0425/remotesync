@@ -5,13 +5,17 @@ import dev.local.remotesync.data.ErrorResponse
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.InfoResponse
 import dev.local.remotesync.data.LocalConfig
+import dev.local.remotesync.data.NameLookup
 import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.PairResponse
 import dev.local.remotesync.data.Peer
+import dev.local.remotesync.data.PeerStore
 import dev.local.remotesync.data.Receipt
 import dev.local.remotesync.data.SendFailure
 import dev.local.remotesync.data.TextPayload
+import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
+import dev.local.remotesync.data.newId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -100,6 +104,16 @@ class PeerClient(val peer: Peer) {
             connection.setRequestProperty("Content-Type", Wire.contentType)
             connection.setFixedLengthStreamingMode(bytes.size)
             return exchange(connection) { it.write(bytes) }.decode()
+        }
+
+        /** 发起配对。对方同意后这边存下对端，返回存下的那条。回的端口或令牌不完整时抛 IncompleteReply，不入库 */
+        suspend fun initiate(host: String, port: Int, announcing: LocalConfig, peers: PeerStore): Peer = withContext(Dispatchers.IO) {
+            val trimmed = host.trim()
+            val response = pair(trimmed, port, announcing)
+            if (response.port !in 1..65_535 || !Tokens.looksValid(response.token)) throw SendFailure.IncompleteReply()
+            // 解析不了就照旧只记域名：对方那边已经存下了这边，这边不能因为查不到地址就不存
+            val addresses = runCatching { NameLookup.addresses(trimmed) }.getOrDefault(emptyList())
+            peers.upsert(Peer(newId(), response.deviceName, trimmed, response.port, response.token, addresses = addresses))
         }
     }
 }

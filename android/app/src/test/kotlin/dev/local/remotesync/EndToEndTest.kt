@@ -131,6 +131,35 @@ class EndToEndTest {
         }
     }
 
+    /** 手填的是域名时，发起方只记下域名就认不出对方后来连过来的 IP，对方发来的一律 401 */
+    @Test
+    fun pairingByHostnameStillRecognizesThePeerLater() = runBlocking {
+        val initiator = Harness("甲")
+        val responder = Harness("乙")
+        try {
+            // 甲先起服务端：它向乙报的端口得是真的，乙才连得回来
+            initiator.startServer()
+            val b = responder.startServer()
+            responder.receiver.pairApprover = ScriptedApprover(true)
+
+            val stored = PeerClient.initiate("localhost", b.port!!, initiator.config.config, initiator.peers)
+            assertEquals("localhost", stored.host)
+
+            val peerA = responder.peers.peers.value.first()
+            senderOf(responder).sendText("你好甲", peerA.id)
+            val greeting = responder.messages.all.first { it.direction == MessageDirection.SENT }
+            waitUntil { settled(responder.messages, greeting.id) }
+            val reply = responder.messages.sent(greeting.id)!!
+            assertEquals("对方发来的那条失败了：${reply.error}", MessageState.DELIVERED, reply.state)
+            assertEquals(listOf("你好甲"), initiator.messages.all.map { it.text })
+        } finally {
+            initiator.stop()
+            responder.stop()
+            initiator.cleanup()
+            responder.cleanup()
+        }
+    }
+
     @Test
     fun senderTrimsRecordsStatesAndExplainsRejection() = runBlocking {
         val host = Harness("甲")

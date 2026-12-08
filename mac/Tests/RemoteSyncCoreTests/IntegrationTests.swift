@@ -107,6 +107,29 @@ import Testing
         #expect(hostA.messages.messages.last?.direction == .received)
     }
 
+    @Test func pairingByHostnameStillRecognizesThePeerLater() async throws {
+        let initiator = try Harness(deviceName: "甲")
+        let responder = try Harness(deviceName: "乙")
+        // 甲先起服务端：它向乙报的端口得是真的，乙才连得回来
+        let a = try await startServer(initiator)
+        let b = try await startServer(responder)
+        defer { Task { await a.server.stop(); await b.server.stop() } }
+        responder.service.pairApprover = ScriptedApprover(decision: true)
+
+        let stored = try await PeerClient.initiate(
+            host: "localhost", port: b.port, announcing: initiator.config.config, peers: initiator.peers
+        )
+        #expect(stored.host == "localhost")
+
+        let peerA = try #require(responder.peers.peers.first)
+        let senderB = Sender(peers: responder.peers, messages: responder.messages)
+        try senderB.sendText("你好甲", to: peerA.id)
+        let greeting = try #require(responder.messages.messages.first)
+        try await waitUntil { settled(responder.messages, id: greeting.id) }
+        #expect(state(responder.messages, id: greeting.id) == .delivered)
+        #expect(initiator.messages.messages.map(\.text) == ["你好甲"])
+    }
+
     @Test func senderTrimsRecordsStatesAndExplainsRejection() async throws {
         let host = try Harness(deviceName: "甲")
         let a = try await startServer(host)

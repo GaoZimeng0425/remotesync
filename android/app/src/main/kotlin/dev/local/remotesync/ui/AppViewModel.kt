@@ -15,7 +15,6 @@ import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.Peer
-import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.PeerClient
@@ -98,14 +97,7 @@ class AppViewModel(private val graph: Graph) : ViewModel() {
         isPairing.value = true
         viewModelScope.launch {
             try {
-                val response = PeerClient.pair(host, port, graph.settings.config)
-                if (response.port !in 1..65_535 || !Tokens.looksValid(response.token)) {
-                    pairingError.value = "对方返回的配对信息不完整"
-                    return@launch
-                }
-                val stored = graph.peers.upsert(
-                    Peer(newId(), response.deviceName, host.trim(), response.port, response.token)
-                )
+                val stored = PeerClient.initiate(host, port, graph.settings.config, graph.peers)
                 selectedPeerId.value = stored.id
                 pairedCount.value++
             } catch (broken: Exception) {

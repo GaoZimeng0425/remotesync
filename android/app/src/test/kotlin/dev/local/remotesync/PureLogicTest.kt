@@ -7,6 +7,7 @@ import dev.local.remotesync.data.Ids
 import dev.local.remotesync.data.InfoResponse
 import dev.local.remotesync.data.Links
 import dev.local.remotesync.data.LocalConfig
+import dev.local.remotesync.data.NameLookup
 import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.PairResponse
@@ -25,6 +26,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.UnknownHostException
 import java.util.Base64
 
 /** 与 Mac 端 ProtocolTests.swift 是同一组用例，两端各跑一遍 */
@@ -296,6 +298,26 @@ class LinksTest {
             "192.168.1.5", "hello.world", "v1.2.3",
         )
         for (text in texts) assertTrue(text, Links.find(text).isEmpty())
+    }
+}
+
+/** 与 Mac 端 NameLookupTests.swift 是同一组用例 */
+class NameLookupTest {
+    @Test
+    fun resolvesEveryAddressOfTheName() {
+        assertTrue(NameLookup.addresses("localhost").toSet().containsAll(setOf("127.0.0.1", "::1")))
+    }
+
+    @Test
+    fun literalsSkipTheResolver() {
+        assertEquals(listOf("100.64.1.8"), NameLookup.addresses("100.64.1.8"))
+        assertEquals(listOf("fd7a:115c:a1e0::1"), NameLookup.addresses("[FD7A:115C:A1E0::1]"))
+        assertEquals(listOf("127.0.0.1"), NameLookup.addresses("::ffff:127.0.0.1"))
+    }
+
+    @Test
+    fun unknownNameThrows() {
+        assertThrows(UnknownHostException::class.java) { NameLookup.addresses("no-such-host.invalid.") }
     }
 }
 

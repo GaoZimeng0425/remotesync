@@ -26,6 +26,9 @@ sealed class SendFailure(detail: String) : Exception(detail) {
         SendFailure(message ?: "对方拒绝了请求（HTTP $status）")
 
     class Transport(val detail: String) : SendFailure(detail)
+
+    /** 配对那头回了，但端口或令牌用不了 */
+    class IncompleteReply(val detail: String = "对方返回的配对信息不完整") : SendFailure(detail)
 }
 
 object FailureText {
@@ -47,6 +50,7 @@ object FailureText {
             else -> failure.message?.let { "对方拒绝了请求：$it" } ?: "对方拒绝了请求"
         }
         is SendFailure.Transport -> failure.detail
+        is SendFailure.IncompleteReply -> failure.detail
     }
 
     /** HttpURLConnection 在流式上传时收到 401 不给响应体，只能按状态码认 */

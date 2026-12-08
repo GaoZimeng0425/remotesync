@@ -180,18 +180,9 @@ final class AppModel {
             return (false, problem)
         }
         do {
-            let response = try await PeerClient.pair(host: host, port: port, announcing: config.config)
-            guard (1 ... 65_535).contains(response.port), Tokens.looksValid(response.token) else {
-                return (false, "对方返回的配对信息不完整")
-            }
-            let stored = try peers.upsert(Peer(
-                name: response.deviceName,
-                host: host,
-                port: response.port,
-                token: response.token,
-                platform: platform,
-                addresses: addresses
-            ))
+            let stored = try await PeerClient.initiate(
+                host: host, port: port, announcing: config.config, platform: platform, addresses: addresses, peers: peers
+            )
             selectedPeerID = stored.id
             return (true, nil)
         } catch {

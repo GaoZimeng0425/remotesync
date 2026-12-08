@@ -59,6 +59,38 @@ public struct PeerClient: Sendable {
         return try decode(PairResponse.self, status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
     }
 
+    /// 发起配对。对方同意后这边存下对端，返回存下的那条。回的端口或令牌不完整时抛 incompleteReply，不入库
+    @MainActor
+    public static func initiate(
+        host rawHost: String,
+        port: Int,
+        announcing config: LocalConfig,
+        platform: String? = nil,
+        addresses: [String]? = nil,
+        peers: PeerStore
+    ) async throws -> Peer {
+        let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let response = try await pair(host: host, port: port, announcing: config)
+        guard (1 ... 65_535).contains(response.port), Tokens.looksValid(response.token) else {
+            throw SendFailure.incompleteReply
+        }
+        // 解析不了就照旧只记域名：对方那边已经存下了这边，这边不能因为查不到地址就不存
+        let known: [String]
+        if let addresses {
+            known = addresses
+        } else {
+            known = (try? await NameLookup.addresses(of: host)) ?? []
+        }
+        return try peers.upsert(Peer(
+            name: response.deviceName,
+            host: host,
+            port: response.port,
+            token: response.token,
+            platform: platform,
+            addresses: known
+        ))
+    }
+
     private static func request(for peer: Peer, path: String, timeout: TimeInterval? = nil) throws -> URLRequest {
         guard let url = peer.baseURL?.appending(path: path) else {
             throw SendFailure.transport("地址「\(peer.host)」或端口 \(peer.port) 不合法，请检查后重试。")

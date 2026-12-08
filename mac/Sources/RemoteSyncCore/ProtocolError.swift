@@ -65,6 +65,8 @@ public enum ProtocolError: Error, Sendable, Hashable {
 public enum SendFailure: Error, Sendable, Hashable {
     case rejected(status: Int, code: String?, message: String?)
     case transport(String)
+    /// 配对那头回了，但端口或令牌用不了
+    case incompleteReply
 }
 
 public enum FailureText {
@@ -95,6 +97,8 @@ public enum FailureText {
             }
         case let .transport(detail):
             detail
+        case .incompleteReply:
+            "对方返回的配对信息不完整"
         }
     }
 
