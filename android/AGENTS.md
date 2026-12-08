@@ -48,7 +48,7 @@ app/src/main/kotlin/dev/local/remotesync/
     Clipboard.kt                 rememberTextCopier，把文字放进剪贴板
     ScanPairScreen.kt            扫码页：CameraX 取景与帧分析
     AddPeerScreen.kt、SettingsScreen.kt
-app/src/test/kotlin/…            128 个 JVM 单测，平时跑 115 个。协议与准入那部分和 Mac 端是同一组用例，ShareIntentTest 是 Android 独有的
+app/src/test/kotlin/…            130 个 JVM 单测，平时跑 117 个。协议与准入那部分和 Mac 端是同一组用例，ShareIntentTest 是 Android 独有的
   ShareIntentTest.kt             Robolectric 验分享入口：清单解析、Intent 解析、share 落会话
   GraphStartTest.kt              Robolectric 验前台服务被重复拉起时不重投还在传的消息，走真实的 `Graph.start()`
   PeerRemovalTest.kt             移除设备的四种出错情形，与 Mac 端的 PeerRemovalTests 对应
@@ -69,7 +69,7 @@ app/src/main/res/xml/            文件共享路径、备份规则
 ```sh
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 cd android
-./gradlew :app:testDebugUnitTest     # 单测，共 128 个，平时跑 115 个；13 个按需截图的用例要加 -PrenderScreens=true 才跑
+./gradlew :app:testDebugUnitTest     # 单测，共 130 个，平时跑 117 个；13 个按需截图的用例要加 -PrenderScreens=true 才跑
 ./gradlew :app:testDebugUnitTest --tests "*.RenderScreenTest" -PrenderScreens=true   # 界面渲成 PNG，在 app/build/outputs/roborazzi/
 ./gradlew :app:assembleDebug         # 产物 app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:lintDebug             # 静态检查，报告在 app/build/reports/
@@ -77,7 +77,7 @@ cd android
 
 改完 `data/`、`net/` 或界面，按顺序跑单测、打包、Lint，三个都过才算完。Lint 剩下的警告是有意保留的，见下面「Lint 的误报」。
 
-`ShareIntentTest`、`UiBehaviorTest` 与 `RenderScreenTest` 用 Robolectric，读应用真实的合并清单，`ShareIntentTest` 里 SQLite 消息库也在 JVM 上走了；其余纯逻辑单测不碰 `android.*` 的类。JVM 上验得出版式和行为，验不出观感和系统栏，界面还是要靠真机验。
+`ShareIntentTest`、`CleanCacheTest`、`GraphStartTest`、`RemovePeerTest`、`UiBehaviorTest` 与 `RenderScreenTest` 用 Robolectric，读应用真实的合并清单，里面的 SQLite 消息库也在 JVM 上走了；其余纯逻辑单测不碰 `android.*` 的类。JVM 上验得出版式和行为，验不出观感和系统栏，界面还是要靠真机验。
 
 ## 真机验证
 
@@ -123,7 +123,7 @@ zsh android/scripts/verify-device.sh [adb 序列号]   # 接收端回归，应�
 - 复制键在版式上只占 16，点它左侧 10 的空隙也要能点到。Compose 的可点件自带 48 的最小触达区，只扩触达不占版式，所以 24 的小键不用另外加 `minimumInteractiveComponentSize()`，加了也是多余的。
 - 文字里的网址点了交给系统打开，收到的文字包在选中区里也点得到。点哪里从真实的版式里取，`GetTextLayoutResult` 给出第几个字的外框。位置要在 `performTouchInput` 外面先算好，手势那一段里查不了版式。Robolectric 下 `startActivity` 记在 `Shadows.shadowOf(activity).nextStartedActivity` 里，没有浏览器也不抛异常，所以在 JVM 上验得到点了交给系统的地址。2026-12-08 加的。
 
-这两条都要先等消息出现再操作。消息是异步从数据库里读出来的，界面空闲下来不等于消息已经到了，用 `compose.waitUntil(5_000) { compose.onAllNodesWithText(…).fetchSemanticsNodes().isNotEmpty() }` 等。2026-12-06 这两条偶发变红，排查了很久，原因见下面「Robolectric 下状态写在了后台线程」。
+这三条都要先等消息出现再操作。消息是异步从数据库里读出来的，界面空闲下来不等于消息已经到了，用 `compose.waitUntil(5_000) { compose.onAllNodesWithText(…).fetchSemanticsNodes().isNotEmpty() }` 等。2026-12-06 前两条偶发变红，排查了很久，原因见下面「Robolectric 下状态写在了后台线程」。
 
 截图这边的坑：
 
@@ -152,8 +152,8 @@ Compose 测试规则给副作用用的是不切线程的测试调度器。`Launc
 - 没发完的消息只在进程的第一次 `Graph.start()` 里重投。前台服务每被拉起一次都会调它，回到前台也算一次。每次都投的话，还在传的会被并发再传一份。对端按消息 ID 去重，界面上看不出来，只有对端被要求收下几次看得出来。`GraphStartTest` 守着这条。
 - 发起配对走 `PeerClient.initiate`，不要调了 `PeerClient.pair` 再自己存。对方发来的消息按来源地址认对端，手填的是域名时要把它的 IP 一起记进 `Peer.addresses`，否则一律 401。地址由 `NameLookup.addresses` 解析，它会阻塞，整个函数在 `Dispatchers.IO` 上跑。解析不了就照旧只存域名，对方已经存下了这边。`EndToEndTest.pairingByHostnameStillRecognizesThePeerLater` 守着这条。
 - 移除设备走 `PeerRemoval.remove`，在 `Dispatchers.IO` 上做，顺序是文件、会话、对端。文件删不掉不挡住移除，返回没删掉的目录。会话库或对端列表存不下来时抛错，对端还留在列表里，再移一次能接着做完。异常由 `AppViewModel.removePeer` 接住，翻成一句话存进 `removalNotice`，`MainScreen` 用 `NoticeDialog` 弹出来。Robolectric 只把主线程上没接住的异常打进错误输出，用例照样通过，所以这类崩溃只能靠断言提示文案来看有没有接住。`PeerRemovalTest` 和 `ui/RemovePeerTest` 守着这条。
-- `ReceiveServer.serve()` 里每个提前返回的分支都要自己收请求体。引擎丢请求体没有上限，403 那条分支曾经漏了 `discardLeftovers`。构造函数的 `admits` 是准入的判词，默认就是 `NetPolicy.isAllowed`，单测把它换成一律拒绝，才走得到 403。
-- `NetPolicy.canonicalAddress` 的 IPv6 压缩要和系统的 `inet_ntop` 一致，Mac 端用的就是它。开头和结尾的零段都压成 `::`，全零是 `::`。改了它就拿一批地址对照一遍，2026-12-08 用 409 个对照过，没有零段的、零段在中间的、并列等长的都要有。
+- `ReceiveServer.serve()` 里每个提前返回的分支都要自己收请求体。引擎丢请求体没有上限，403 那条分支曾经漏了 `discardLeftovers`。构造函数的 `admits` 是准入的判词，默认就是 `NetPolicy.isAllowed`，单测把它换成一律拒绝，才走得到 403。403 有两条用例，一条盯超过上限的不能照收，一条盯没超的要收完并读到 403，两条互补。
+- `NetPolicy` 的解析和 IPv6 压缩要和 Darwin 的 `inet_pton`、`inet_ntop` 一致，Mac 端用的就是它们。开头和结尾的零段都压成 `::`，全零是 `::`；内嵌的点分 IPv4 前面没有 `::` 也要认，IPv4 的前导零不限位数。改了它就拿一批地址两端对照一遍，2026-12-08 用 2270 条对照过：全写、压缩、内嵌点分、方括号、带 zone、前导零、写错的都要有。
 - `Sender.sendFile` 的文件名单独传。挑进来的暂存文件在盘上叫 UUID，用 `local.name` 的话对方收到的就是一串 UUID。
 - 打开收到的文件走 `Intent.createChooser`。按类型直接打开会落到系统配的默认应用，它不一定能打开 `content://` 地址。
 - `QrDecode.decode` 对任何异常都返回 null。它跑在每一帧相机数据上，异常抛出去就是整个应用崩掉。
@@ -161,7 +161,7 @@ Compose 测试规则给副作用用的是不切线程的测试调度器。`Launc
 - 新界面先组装 `ui/Common.kt` 的标准件（SPEC §5.1、§5.5）。标准件不够用就先补 SPEC 再补标准件，不在各个页面里另写同形态的东西。不用 `TopAppBar`、`OutlinedTextField`、`Button` 这些 Material 默认形态的组件。
 - 按压反馈是 `Theme.kt` 里的均匀叠层，盖掉了 Material 自带的波纹。可点的圆角组件要先 `clip(shape)` 再 `background` 和 `clickable`，否则反馈是直角矩形盖在圆角上。
 - 文字气泡右下角放着时间、状态和复制键。让位的那条宽度加在外层盒子的内边距上（`ChatPane.kt` 的 `BubbleText`），不能加在被 `SelectionContainer` 包住的文字上。加在文字上时，点复制键左边的空隙会落到选中容器，复制键的触达区被挡掉一半，`UiBehaviorTest` 会红。
-- 文字里的网址两端用同一套认法（SPEC §5.5）。逻辑在 `data/Links.kt`，气泡在 `ChatPane.kt` 的 `linkable` 里拼 `LinkAnnotation`。改规则要连 Mac 的 `Links.swift` 和两端的 `LinksTest`、`LinksTests` 一起改。链接的颜色和按下的样式都写明是正文的字色加下划线，不交给默认样式；界面里没有彩色，靠下划线区分。
+- 文字里的网址两端用同一套认法（SPEC §5.5）。逻辑在 `data/Links.kt`，气泡在 `ChatPane.kt` 的 `linkable` 里拼 `LinkAnnotation`。改规则要连 Mac 的 `Links.swift` 和两端的 `LinksTest`、`LinksTests` 一起改。链接的颜色和按下的样式都写明是正文的字色加下划线，不交给默认样式；界面里没有彩色，靠下划线区分。打开的地址在 `Links` 里就把方案改成小写，系统按小写的找应用。
 - 根布局只补左右的安全边距。上下由各页面自己处理：`ScreenHeader` 和 `ChatHeader` 自带状态栏留白，输入区带 `navigationBarsPadding()`。
 - 页面用 `Common.kt` 的 `GlassScreen` 页面壳。光晕和内容画在同一层，是模糊的来源；顶栏、输入栏浮在上面，用 `Modifier.frosted(haze)` 取真模糊。光晕按整扇窗口定位，双栏的两栏各铺一层就能接上，没有内容的右栏也要铺，否则是黑的。整条通栏的顶栏不描高光，四边都描会像两道分割线；浮在内容上的胶囊才描，`frosted` 的 `highlight` 默认是关的。
 - 气泡行里放气泡的盒子用 `Modifier.weight(4f)` 加 `contentAlignment` 区分左右，不要写成 `weight(4f, fill = false)`。那样自己发的气泡会变成左对齐，失败提示飘在气泡右外侧。2026-12-06 核对截图时发现并改掉。
