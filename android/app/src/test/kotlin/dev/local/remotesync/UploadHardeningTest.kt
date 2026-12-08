@@ -133,6 +133,41 @@ class UploadHardeningTest {
         }
     }
 
+    /**
+     * 来源不在准入网段（判词换成一律拒绝来演练）、请求体没超 discardLimit：回 403，请求体也收完，连接留着。
+     * 请求体比两端的内核缓冲区大得多，对方不读就发不完。状态码在这条里查，下一条里断开可能先于响应送达
+     */
+    @Test
+    fun forbiddenBodyWithinTheLimitIsDrainedAndAnswered() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val server = host.startServer(discardLimit = 32 shl 20, admission = { false })
+            val total = 24 shl 20
+            val connection = RawConnection(server.port!!)
+            connection.send(uploadHead(host.config.config.token, total))
+            // 对方既不读也不断开的话，写会一直卡在内核缓冲区上。到点替它关掉，用例才结束得了
+            val stalled = AtomicBoolean(false)
+            val watchdog = Thread { runCatching { Thread.sleep(10_000); stalled.set(true); connection.close() } }.apply { isDaemon = true }
+            watchdog.start()
+            val chunk = ByteArray(256 shl 10) { 0x41 }
+            var accepted = 0
+            try {
+                while (accepted < total) {
+                    connection.send(chunk)
+                    accepted += chunk.size
+                }
+            } catch (closed: IOException) {
+                fail("请求体只有 $total 字节，没超上限，对方${if (stalled.get()) "一直不读，被看门狗关掉之前" else ""}在收到 $accepted 字节以后就断了")
+            }
+            watchdog.interrupt()
+            assertTrue(connection.readResponse().startsWith("HTTP/1.1 403"))
+            assertTrue(host.incomingFiles().isEmpty())
+            assertTrue(host.messages.all.isEmpty())
+        } finally {
+            host.stop()
+        }
+    }
+
     /** 来源不在准入网段（判词换成一律拒绝来演练）：回 403 之后，请求体同样最多照收 discardLimit 就断开 */
     @Test
     fun forbiddenOversizedBodyIsDiscardedUpToTheLimitThenClosed() = runBlocking {
