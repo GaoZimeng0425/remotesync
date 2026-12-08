@@ -155,24 +155,15 @@ object NetPolicy {
             }
             index = end
         }
-        if (runLength < 2) runStart = -1
+        // 没有连续两组以上的零就不压缩
+        if (runLength < 2) return groups.joinToString(":") { it.toString(16) }
         // inet_ntop 对 ::a.b.c.d 与 ::ffff:a.b.c.d 两段按点分输出
         if (runStart == 0 && (runLength == 6 || (runLength == 5 && groups[5] == 0xffff))) {
             return "::" + dotted(bytes.copyOfRange(12, 16))
         }
-        val parts = ArrayList<String>(9)
-        var cursor = 0
-        while (cursor < 8) {
-            if (cursor == runStart) {
-                parts += ""
-                cursor += runLength
-                if (cursor == 8) parts += ""
-            } else {
-                parts += groups[cursor].toString(16)
-                cursor++
-            }
-        }
-        return parts.joinToString(":")
+        val head = groups.take(runStart).joinToString(":") { it.toString(16) }
+        val tail = groups.drop(runStart + runLength).joinToString(":") { it.toString(16) }
+        return "$head::$tail"
     }
 
     /** Foundation 的 whitespaces 只有空格、制表符和 Zs，不含换行 */

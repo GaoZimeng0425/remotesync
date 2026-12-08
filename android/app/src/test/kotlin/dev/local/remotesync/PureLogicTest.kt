@@ -119,6 +119,11 @@ class NetPolicyTest {
             Triple(" Pad.Tail.ts.net ", "pad.tail.ts.net", "domain"),
             Triple("fd7a:115c:a1e0:0:0:0:0:1", "fd7a:115c:a1e0::1", "full form"),
             Triple("::ffff:7f00:1", "127.0.0.1", "hex mapped"),
+            Triple("::1", "::1", "leading zeros"),
+            Triple("0:0:0:0:0:0:0:1", "::1", "full form loopback"),
+            Triple("0:0:0:0:0:0:0:0", "::", "all zeros"),
+            Triple("fd7a:115c:a1e0:be2d:7877:0:0:0", "fd7a:115c:a1e0:be2d:7877::", "trailing zeros"),
+            Triple("1:0:0:2:0:0:3:4", "1::2:0:0:3:4", "tied runs take the first"),
         )
         for ((input, expected, name) in table) assertEquals(name, expected, NetPolicy.canonicalAddress(input))
     }

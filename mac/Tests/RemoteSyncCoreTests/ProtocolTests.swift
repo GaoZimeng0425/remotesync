@@ -82,6 +82,13 @@ import Testing
         ("127.0.0.1", "127.0.0.1"),
         ("[FD7A:115C:A1E0:0000:0000:0000:0000:0001]", "fd7a:115c:a1e0::1"),
         (" Pad.Tail.ts.net ", "pad.tail.ts.net"),
+        ("fd7a:115c:a1e0:0:0:0:0:1", "fd7a:115c:a1e0::1"),
+        ("::ffff:7f00:1", "127.0.0.1"),
+        ("::1", "::1"),
+        ("0:0:0:0:0:0:0:1", "::1"),
+        ("0:0:0:0:0:0:0:0", "::"),
+        ("fd7a:115c:a1e0:be2d:7877:0:0:0", "fd7a:115c:a1e0:be2d:7877::"),
+        ("1:0:0:2:0:0:3:4", "1::2:0:0:3:4"),
     ])
     func canonicalAddress(input: String, expected: String) {
         #expect(NetPolicy.canonicalAddress(input) == expected)
