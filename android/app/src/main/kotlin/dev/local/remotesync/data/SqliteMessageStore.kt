@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, VERSION), MessageArchive {
@@ -52,13 +53,13 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DATABASE_
         } catch (duplicate: SQLiteConstraintException) {
             false
         }
-        if (inserted) counter.value++
+        if (inserted) counter.update { it + 1 }
         inserted
     }
 
     override suspend fun update(message: Message) = io {
         if (writableDatabase.update(TABLE, message.toValues(), "id = ? AND direction = ?", arrayOf(message.id, message.direction.name)) > 0) {
-            counter.value++
+            counter.update { it + 1 }
         }
     }
 
@@ -81,7 +82,7 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DATABASE_
 
     override suspend fun removeAll(peerId: String) = io {
         if (writableDatabase.delete(TABLE, "peer_id = ?", arrayOf(peerId)) > 0) {
-            counter.value++
+            counter.update { it + 1 }
         }
     }
 
