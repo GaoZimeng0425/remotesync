@@ -276,6 +276,12 @@ class LinksTest {
             "https://a\u0301b.com和https://b.org" to listOf("https://a", "https://b.org"),
             "https://a\u0301\u200Cb和https://b.org" to listOf("https://a", "https://b.org"),
             "https://example.co\u0301m/x和https://b.org" to listOf("https://example.co", "https://b.org"),
+            "用 `https://example.com` 访问" to listOf("https://example.com"),
+            "看下 `https://example.com/foo` 这个链接" to listOf("https://example.com/foo"),
+            "看下 `www.example.com/x` 这个链接" to listOf("www.example.com/x"),
+            "\u212Ahttps://a.com/x" to listOf("https://a.com/x"),
+            "https://example.com/(\u0301)" to listOf("https://example.com/(\u0301)"),
+            "https://example.com/x\u0301尾巴" to listOf("https://example.com/x\u0301尾巴"),
         )
         for ((text, expected) in table) assertEquals(text, expected, text.links())
     }
@@ -286,6 +292,7 @@ class LinksTest {
         assertEquals(listOf("https://www.EXAMPLE.com/Path"), Links.find("www.EXAMPLE.com/Path").map { it.url })
         assertEquals(listOf("https://WWW.example.com"), Links.find("visit WWW.example.com now").map { it.url })
         assertEquals(listOf("https://example.com/a?b=1#c"), Links.find("https://example.com/a?b=1#c").map { it.url })
+        assertEquals(listOf("https://example.com/foo"), Links.find("看下 `https://example.com/foo` 这个链接").map { it.url })
     }
 
     @Test

@@ -45,6 +45,12 @@ import Testing
             ("https://a\u{0301}b.com和https://b.org", ["https://a", "https://b.org"]),
             ("https://a\u{0301}\u{200C}b和https://b.org", ["https://a", "https://b.org"]),
             ("https://example.co\u{0301}m/x和https://b.org", ["https://example.co", "https://b.org"]),
+            ("用 `https://example.com` 访问", ["https://example.com"]),
+            ("看下 `https://example.com/foo` 这个链接", ["https://example.com/foo"]),
+            ("看下 `www.example.com/x` 这个链接", ["www.example.com/x"]),
+            ("\u{212A}https://a.com/x", ["https://a.com/x"]),
+            ("https://example.com/(\u{0301})", ["https://example.com/(\u{0301})"]),
+            ("https://example.com/x\u{0301}尾巴", ["https://example.com/x\u{0301}尾巴"]),
         ]
         for (text, expected) in table {
             #expect(text.links == expected, "在「\(text)」里")
@@ -56,6 +62,7 @@ import Testing
         #expect(Links.find(in: "www.EXAMPLE.com/Path").map(\.url.absoluteString) == ["https://www.EXAMPLE.com/Path"])
         #expect(Links.find(in: "visit WWW.example.com now").map(\.url.absoluteString) == ["https://WWW.example.com"])
         #expect(Links.find(in: "https://example.com/a?b=1#c").map(\.url.absoluteString) == ["https://example.com/a?b=1#c"])
+        #expect(Links.find(in: "看下 `https://example.com/foo` 这个链接").map(\.url.absoluteString) == ["https://example.com/foo"])
     }
 
     @Test func leavesEverythingElseAlone() {
