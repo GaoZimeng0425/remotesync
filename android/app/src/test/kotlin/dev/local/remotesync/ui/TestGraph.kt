@@ -1,12 +1,25 @@
 package dev.local.remotesync.ui
 
+import android.app.Activity
 import android.content.ComponentName
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -20,6 +33,7 @@ import dev.local.remotesync.data.MessageKind
 import dev.local.remotesync.data.MessageState
 import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.Peer
+import dev.local.remotesync.data.TransferSample
 import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.ReceiveServer
 import dev.local.remotesync.net.Sender
@@ -30,6 +44,8 @@ import org.junit.rules.TestRule
 import org.junit.runners.model.Statement
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
+import org.robolectric.shadows.ShadowContentResolver
+import java.io.File
 
 /** 测试用的图：取 Robolectric 临时目录里那一份 */
 internal fun testGraph(): Graph = (RuntimeEnvironment.getApplication() as RemoteSyncApp).graph
@@ -145,19 +161,19 @@ internal fun seedGraph(extra: Int = 0): Peer {
             )
         }
     }
-    setProgress(graph, "render-m5", 0.42f)
+    setProgress(graph, "render-m5", TransferSample(fraction = 0.42f, bytesPerSecond = 2_400_000.0, remainingSeconds = 80.0))
     return mac
 }
 
 internal fun macOf(graph: Graph): Peer = graph.peers.peers.value.first { it.id == "render-peer-mac" }
 
-/** 进度只有 Sender 自己在更，没有对外的写入口。字段改了名字这里会直接报错，跟着改即可 */
-internal fun setProgress(graph: Graph, messageId: String, fraction: Float) {
+/** 进度只有 Sender 自己在更，没有对外的写入口。字段改了名字这里会直接报错，跟着改即可。[sample] 为 null 表示这次传输结束、这一条从表里拿掉 */
+internal fun setProgress(graph: Graph, messageId: String, sample: TransferSample?) {
     val field = Sender::class.java.getDeclaredField("_progress")
     field.isAccessible = true
     @Suppress("UNCHECKED_CAST")
-    val flow = field.get(graph.sender) as MutableStateFlow<Map<String, Float>>
-    flow.value = flow.value + (messageId to fraction)
+    val flow = field.get(graph.sender) as MutableStateFlow<Map<String, TransferSample>>
+    flow.value = if (sample == null) flow.value - messageId else flow.value + (messageId to sample)
 }
 
 internal fun setServerState(graph: Graph, state: ServerState) {
@@ -178,11 +194,32 @@ internal val pendingPairing = PairingCoordinator.Pending(PairRequest("陌生设�
 
 /** 把界面挂到测试规则的内容区并等它稳定 */
 internal fun AndroidComposeTestRule<*, *>.show(content: @Composable () -> Unit) {
-    setContent {
-        RemoteSyncTheme {
-            Box(Modifier.fillMaxSize().testTag("root")) { content() }
-        }
+    setContent { TestFrame(content) }
+    waitForIdle()
+}
+
+/** 测试内容的壳：主题，加一个带 root 标签的满屏盒子 */
+@Composable
+private fun TestFrame(content: @Composable () -> Unit) {
+    RemoteSyncTheme {
+        Box(Modifier.fillMaxSize().testTag("root")) { content() }
     }
+}
+
+/** 各个 [RecreatingActivity] 实例共用的内容，重建出来的那一个也照它挂 */
+private val shownContent = mutableStateOf<(@Composable () -> Unit)>({})
+
+/** 自己在 onCreate 里挂内容的测试宿主。测试规则的 setContent 只在第一次 onCreate 生效，界面重建（转屏、切深浅色）以后就没有内容了 */
+internal class RecreatingActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { TestFrame(shownContent.value) }
+    }
+}
+
+/** 把界面挂到 [RecreatingActivity] 上并等它稳定。规则要用 createAndroidComposeRule<RecreatingActivity>()，外面套 hostActivityRule(RecreatingActivity::class.java) */
+internal fun AndroidComposeTestRule<*, *>.showSurvivingRecreation(content: @Composable () -> Unit) {
+    shownContent.value = content
     waitForIdle()
 }
 
@@ -191,12 +228,12 @@ internal fun AndroidComposeTestRule<*, *>.shoot(name: String) {
     onNodeWithTag("root").captureRoboImage("build/outputs/roborazzi/$name.png")
 }
 
-/** Compose 测试规则要启动 ComponentActivity，Robolectric 的测试清单里没有它，先手动注册 */
-internal fun hostActivityRule(): TestRule = TestRule { base, _ ->
+/** Compose 测试规则要启动一个 Activity，Robolectric 的测试清单里没有，先手动注册 */
+internal fun hostActivityRule(activity: Class<out Activity> = ComponentActivity::class.java): TestRule = TestRule { base, _ ->
     object : Statement() {
         override fun evaluate() {
             val app = RuntimeEnvironment.getApplication()
-            val host = ComponentName(app, ComponentActivity::class.java)
+            val host = ComponentName(app, activity)
             val pm = Shadows.shadowOf(app.packageManager)
             pm.addActivityIfNotPresent(host)
             pm.addIntentFilterForActivity(
@@ -206,4 +243,51 @@ internal fun hostActivityRule(): TestRule = TestRule { base, _ ->
             base.evaluate()
         }
     }
+}
+
+/**
+ * Robolectric 对没登记的 content:// 地址一律给一条空的流，字节读不出来。
+ * 登记一个提供方，照片选择器选出的地址才能真的读出名字和字节。
+ * 只登记不够，openInputStream 会报 authority 对不上，还要 attachInfo 挂上清单信息。
+ */
+internal class PhotoStore(private val host: Context) : ContentProvider() {
+    private class Row(val file: File, val name: String, val mime: String)
+
+    private val rows = mutableMapOf<String, Row>()
+
+    fun install(uri: Uri, file: File, name: String, mime: String) {
+        rows[uri.toString()] = Row(file, name, mime)
+    }
+
+    fun attach() {
+        ShadowContentResolver.registerProviderInternal("media", this)
+        attachInfo(
+            host,
+            ProviderInfo().apply {
+                authority = "media"
+                packageName = host.packageName
+                exported = true
+                name = "media"
+            },
+        )
+    }
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
+        ParcelFileDescriptor.open(requireNotNull(rows[uri.toString()]?.file) { "没有登记过 $uri" }, ParcelFileDescriptor.MODE_READ_ONLY)
+
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
+        val cursor = MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE))
+        rows[uri.toString()]?.let { cursor.addRow(arrayOf(it.name, it.file.length())) }
+        return cursor
+    }
+
+    override fun getType(uri: Uri): String? = rows[uri.toString()]?.mime
+
+    override fun onCreate() = true
+
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 }

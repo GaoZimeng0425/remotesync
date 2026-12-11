@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 public struct PeerClient: Sendable {
     public let peer: Peer
@@ -7,6 +8,12 @@ public struct PeerClient: Sendable {
     public init(peer: Peer) {
         self.peer = peer
         session = URLSession(configuration: Self.makeConfiguration())
+    }
+
+    /// 单测里换会话用
+    init(peer: Peer, session: URLSession) {
+        self.peer = peer
+        self.session = session
     }
 
     public static func makeConfiguration() -> URLSessionConfiguration {
@@ -25,6 +32,20 @@ public struct PeerClient: Sendable {
         return try await send(request, as: InfoResponse.self)
     }
 
+    /// 诊断连接用：问对方的 `/v1/info`，最多等 [timeout] 秒，顺便量这一趟用了多少毫秒
+    public func probe(timeout: TimeInterval) async throws -> Diagnoser.Reply {
+        var request = try request(for: Router.infoPath, timeout: timeout)
+        request.httpMethod = "GET"
+        let started = ContinuousClock.now
+        let info = try await send(request, as: InfoResponse.self)
+        return Diagnoser.Reply(info: info, milliseconds: Self.milliseconds(from: started, to: .now))
+    }
+
+    static func milliseconds(from start: ContinuousClock.Instant, to end: ContinuousClock.Instant) -> Int {
+        let elapsed = start.duration(to: end).components
+        return Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)
+    }
+
     public func sendText(_ payload: TextPayload) async throws -> Receipt {
         var request = try request(for: Router.messagesPath)
         request.setValue(Wire.contentType, forHTTPHeaderField: "Content-Type")
@@ -35,13 +56,44 @@ public struct PeerClient: Sendable {
     public func sendFile(
         _ meta: FileMeta,
         fileURL: URL,
-        progress: (@Sendable (Double) -> Void)? = nil
+        progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)? = nil,
+        handle: UploadHandle? = nil
     ) async throws -> Receipt {
         var request = try request(for: Router.filesPath)
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue(meta.headerValue, forHTTPHeaderField: FileMeta.headerName)
-        let reply = try await UploadTask.run(request: request, fileURL: fileURL, session: session, progress: progress)
+        let reply = try await UploadTask.run(request: request, fileURL: fileURL, session: session, progress: progress, handle: handle)
         return try Self.decode(Receipt.self, status: reply.status, data: reply.data)
+    }
+
+    /// 对方最近的截图，最新的在前（SPEC §3.4，只有 Android 提供）
+    public func screenshots() async throws -> [Screenshot] {
+        var request = try request(for: Router.screenshotsPath)
+        request.httpMethod = "GET"
+        return try await send(request, as: ScreenshotPage.self).items
+    }
+
+    /// 最长边不超过 512 的 JPEG。对方回的不是图片时按读不出来算
+    public func screenshotThumbnail(id: String) async throws -> Data {
+        var request = try request(for: Router.screenshotThumbnailPath(id: id))
+        request.httpMethod = "GET"
+        let (data, response) = try await session.data(for: request)
+        let http = response as? HTTPURLResponse
+        guard (200 ..< 300).contains(http?.statusCode ?? 0) else {
+            throw Self.rejection(status: http?.statusCode ?? 0, data: data)
+        }
+        guard http?.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("image/jpeg") == true else {
+            throw SendFailure.transport("缩略图读不出来")
+        }
+        return data
+    }
+
+    /// 叫对方把这张截图发过来。文件按普通的文件消息送到，消息 ID 在应答里
+    public func fetchScreenshot(id: String) async throws -> UUID {
+        var request = try request(for: Router.screenshotFetchPath(id: id))
+        request.httpMethod = "POST"
+        request.httpBody = Data()
+        return try await send(request, as: FetchResponse.self).id
     }
 
     /// 向对方发起配对：把自己的名称、端口、令牌交过去，对方同意后回它的
@@ -116,10 +168,39 @@ public struct PeerClient: Sendable {
 
     static func decode<R: Decodable>(_ type: R.Type, status: Int, data: Data) throws -> R {
         guard (200 ..< 300).contains(status) else {
-            let error = try? Wire.decoder.decode(ErrorResponse.self, from: data)
-            throw SendFailure.rejected(status: status, code: error?.error, message: error?.message)
+            throw rejection(status: status, data: data)
         }
         return try Wire.decoder.decode(type, from: data)
+    }
+
+    /// 非 2xx 时该抛的拒绝。正文解不出来时只有状态码
+    private static func rejection(status: Int, data: Data) -> SendFailure {
+        let error = try? Wire.decoder.decode(ErrorResponse.self, from: data)
+        return .rejected(status: status, code: error?.error, message: error?.message)
+    }
+}
+
+/// 一次上传的把手：外面拿着它把上传停掉。上传还没建起来就被人取消了，记下来，建起来立刻停
+public final class UploadHandle: Sendable {
+    // URLSessionTask 不是 Sendable，Mutex 的状态包一层才放得进它
+    private struct Cell: @unchecked Sendable {
+        var task: URLSessionTask?
+        var cancelled = false
+    }
+
+    private let state = Mutex(Cell())
+
+    func install(_ task: URLSessionTask) {
+        let cancelled = state.withLock {
+            $0.task = task
+            return $0.cancelled
+        }
+        if cancelled { task.cancel() }
+    }
+
+    public func cancel() {
+        let task = state.withLock { $0.cancelled = true; return $0.task }
+        task?.cancel()
     }
 }
 
@@ -134,12 +215,14 @@ private enum UploadTask {
         request: URLRequest,
         fileURL: URL,
         session: URLSession,
-        progress: (@Sendable (Double) -> Void)?
+        progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)?,
+        handle: UploadHandle? = nil
     ) async throws -> Reply {
         let delegate = UploadDelegate(progress: progress)
         let uploadSession = URLSession(configuration: session.configuration, delegate: delegate, delegateQueue: nil)
         defer { uploadSession.finishTasksAndInvalidate() }
         let task = uploadSession.uploadTask(with: request, fromFile: fileURL)
+        handle?.install(task)
         return try await withCheckedThrowingContinuation { continuation in
             delegate.continuation = continuation
             task.resume()
@@ -148,12 +231,12 @@ private enum UploadTask {
 }
 
 private final class UploadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private let progress: (@Sendable (Double) -> Void)?
+    private let progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)?
     private var data = Data()
     private var completed = false
     var continuation: CheckedContinuation<UploadTask.Reply, any Error>?
 
-    init(progress: (@Sendable (Double) -> Void)?) {
+    init(progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)?) {
         self.progress = progress
     }
 
@@ -165,7 +248,7 @@ private final class UploadDelegate: NSObject, URLSessionDataDelegate, @unchecked
         totalBytesExpectedToSend: Int64
     ) {
         guard totalBytesExpectedToSend > 0 else { return }
-        progress?(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
+        progress?(totalBytesSent, totalBytesExpectedToSend)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

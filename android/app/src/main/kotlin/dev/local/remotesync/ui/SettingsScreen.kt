@@ -2,6 +2,8 @@ package dev.local.remotesync.ui
 
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.net.toUri
 import android.os.PowerManager
 import android.provider.Settings
@@ -29,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.local.remotesync.media.PhotoPermission
 import dev.local.remotesync.net.ServerState
 import kotlinx.coroutines.launch
 
@@ -49,12 +52,29 @@ fun SettingsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var cacheNotice by remember { mutableStateOf<String?>(null) }
     var cleaning by remember { mutableStateOf(false) }
+    val screenshotsAllowed by viewModel.screenshotsAllowed.collectAsStateWithLifecycle()
+    val enterToSend by viewModel.enterToSend.collectAsStateWithLifecycle()
+    var canReadPhotos by remember { mutableStateOf(viewModel.canReadPhotos()) }
 
-    // 从系统的电池设置页回来时重新读一次放行状态
+    // 拒了这次申请以后开关留在关的位置，提示只在界面上，不进库
+    var permissionDenied by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            canReadPhotos = true
+            viewModel.setScreenshotsAllowed(true)
+        } else {
+            permissionDenied = true
+        }
+    }
+
+    // 从系统的电池设置页或权限页回来时重新读一次，用户在系统里改了不能显示成旧样子
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) ignoringBattery = isIgnoringBatteryOptimizations(context)
+            if (event == Lifecycle.Event.ON_RESUME) {
+                ignoringBattery = isIgnoringBatteryOptimizations(context)
+                canReadPhotos = viewModel.canReadPhotos()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -136,6 +156,45 @@ fun SettingsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
                 style = Type.caption,
                 color = Palette.textSecondary,
             )
+
+            SectionHeader("发送")
+            SwitchRow(
+                title = "回车发送",
+                caption = "打开以后，回车就是发送，换行用 Shift+回车。外接键盘上 ⌘↵ 和 Ctrl+↵ 不用打开也能发送。",
+                checked = enterToSend,
+                onCheckedChange = { viewModel.setEnterToSend(it) },
+            )
+
+            SectionHeader("截图")
+            SwitchRow(
+                title = "允许已配对的设备取这台设备的截图",
+                caption = "打开以后，已配对的 Mac 可以在会话里浏览这台设备最近的截图，并把它发过去。只有截图，不含别的照片和视频。",
+                checked = screenshotsAllowed,
+                onCheckedChange = { wanted ->
+                    if (!wanted) {
+                        permissionDenied = false
+                        viewModel.setScreenshotsAllowed(false)
+                    } else if (canReadPhotos) {
+                        permissionDenied = false
+                        viewModel.setScreenshotsAllowed(true)
+                    } else {
+                        permissionLauncher.launch(PhotoPermission.required)
+                    }
+                },
+            )
+            if (screenshotsAllowed && !canReadPhotos) {
+                Text(
+                    "读照片的权限没有了，对方取不到截图。关掉再打开可以重新申请。",
+                    style = Type.note,
+                    color = Palette.error,
+                )
+            } else if (permissionDenied && !canReadPhotos) {
+                Text(
+                    "没有读照片的权限，取截图用不了。请允许 RemoteSync 读取照片。",
+                    style = Type.note,
+                    color = Palette.textSecondary,
+                )
+            }
 
             SectionHeader("存储")
             Text(

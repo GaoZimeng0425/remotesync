@@ -76,10 +76,11 @@ open class MemoryArchive : MessageArchive {
 
     override suspend fun inState(state: MessageState): List<Message> = all.filter { it.state == state }
 
-    override suspend fun removeAll(peerId: String) {
+    override suspend fun remove(messages: List<Message>) {
         synchronized(rows) {
-            rows.removeAll { it.peerId == peerId }
-            counter.value++
+            if (rows.removeAll { target -> messages.any { it.id == target.id && it.direction == target.direction } }) {
+                counter.value++
+            }
         }
     }
 
@@ -198,6 +199,9 @@ class RawConnection(port: Int) : Closeable {
     fun send(bytes: ByteArray, offset: Int = 0, count: Int = bytes.size) {
         socket.getOutputStream().write(bytes, offset, count)
     }
+
+    /** 只关写端，对方读完手上的字节看到的是正常的 EOF */
+    fun closeWrite() = socket.shutdownOutput()
 
     /** 读到对方关连接为止；对方一直不关就抛 SocketTimeoutException */
     fun readToEnd(): ByteArray = socket.getInputStream().use { it.readBytes() }

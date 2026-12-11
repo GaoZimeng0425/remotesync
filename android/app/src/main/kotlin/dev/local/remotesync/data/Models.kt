@@ -10,6 +10,9 @@ enum class MessageKind { TEXT, FILE }
 /** 发送状态。收到的消息恒为 DELIVERED。传输进度只在内存里（见 Sender.progress），不进数据库。 */
 enum class MessageState { QUEUED, SENDING, DELIVERED, FAILED }
 
+/** 一条消息长按出来的操作。哪些消息有哪几个由 `Message.actions` 定，和 Mac 的 `MessageAction` 是同一组规则 */
+enum class MessageAction { COPY, INSTALL, OPEN, SHARE, SAVE_TO, SAVE_TO_GALLERY, DELETE, CANCEL_SEND }
+
 data class Message(
     val id: String,
     val peerId: String,
@@ -34,7 +37,37 @@ data class Message(
         }
     }
 
+    /** 还在路上：自己发的、已入队或发送中的。这几条没有「删除」，清空会话时也留着 */
+    val isOnTheWay: Boolean
+        get() = direction == MessageDirection.SENT && (state == MessageState.QUEUED || state == MessageState.SENDING)
+
     val isImage: Boolean get() = mimeType?.startsWith("image/") == true
+
+    /** 气泡里显示缩略图、点一下是看大图的图片：记着文件路径、已经送达，文件还在。[fileExists] 是这条消息的文件还在不在（SPEC §5.5） */
+    fun showsPicture(fileExists: Boolean): Boolean = fileExists && isImage && filePath != null && state == MessageState.DELIVERED
+
+    /** 长按出来的操作，清单照这个顺序出。还在路上的文件只有「取消发送」，文字什么都没有。[fileExists] 是这条消息的文件还在不在 */
+    fun actions(fileExists: Boolean): List<MessageAction> {
+        if (isOnTheWay) return if (kind == MessageKind.FILE) listOf(MessageAction.CANCEL_SEND) else emptyList()
+        return when {
+            kind == MessageKind.TEXT -> listOf(MessageAction.COPY, MessageAction.DELETE)
+            // 自己发的文件只是发送用的副本，不给人从这里拿出去
+            direction == MessageDirection.SENT -> listOf(MessageAction.DELETE)
+            !fileExists -> listOf(MessageAction.DELETE)
+            else -> buildList {
+                if (isApk) add(MessageAction.INSTALL)
+                add(MessageAction.OPEN)
+                add(MessageAction.SHARE)
+                add(MessageAction.SAVE_TO)
+                if (isImage) add(MessageAction.SAVE_TO_GALLERY)
+                add(MessageAction.DELETE)
+            }
+        }
+    }
+
+    /** 安装应用的安装包。对方报的类型不一定准，名字对得上也算 */
+    val isApk: Boolean
+        get() = mimeType == "application/vnd.android.package-archive" || fileName?.endsWith(".apk", ignoreCase = true) == true
 
     val receipt: Receipt get() = Receipt(id, receivedAt ?: createdAt)
 
@@ -61,6 +94,8 @@ data class Peer(
     val platform: String? = null,
     /** 对端已知的 Tailscale IP。收到消息时按来源地址认对端，host 是域名时靠它对上 */
     val addresses: List<String> = emptyList(),
+    /** 本机给这台设备起的别名，只存在本机，不上线（SPEC §4.1） */
+    val alias: String? = null,
     val createdAt: Long = Time.nowMilliseconds(),
 ) {
     val addressText: String get() = "${bracketed(host)}:$port"

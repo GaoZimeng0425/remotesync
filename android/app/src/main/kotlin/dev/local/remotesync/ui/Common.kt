@@ -1,8 +1,11 @@
 package dev.local.remotesync.ui
 
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -29,10 +33,12 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,26 +51,35 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * 标准件（SPEC §5.5）。各处只组装，不另写同形态的件。
@@ -206,7 +221,7 @@ fun RowCard(
             .clip(Metrics.rowCardShape)
             .glassFill(Palette.glassCard)
             .border(1.dp, if (selected) Palette.selectedHighlight else Palette.glassHighlight, Metrics.rowCardShape)
-            .combinedClickable(onClickLabel = "打开会话", onLongClickLabel = "移除", onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(onClickLabel = "打开会话", onLongClickLabel = "设备操作", onClick = onClick, onLongClick = onLongClick)
             .padding(Metrics.rowCardInner),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
@@ -394,6 +409,32 @@ fun CopyRow(value: String, modifier: Modifier = Modifier, copy: String = value, 
     }
 }
 
+/** 开关行：左边标题和一行说明，右边系统的开关，整行是一个开关，点哪里都是拨。用在设置页里只有开和关两种状态的选项 */
+@Composable
+fun SwitchRow(
+    title: String,
+    caption: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // 拨动的语义放在整行上，读屏软件把标题、说明和开关状态当一项念；开关自己不再接点击，免得一次点两下
+    Row(
+        modifier
+            .fillMaxWidth()
+            .glass(Metrics.rowCardShape)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(Metrics.rowCardInner),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Type.body, color = Palette.textPrimary)
+            Text(caption, style = Type.caption, color = Palette.textSecondary, modifier = Modifier.padding(top = 2.dp))
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
 /** 状态点加文案。点的颜色由调用方按状态给 */
 @Composable
 fun DotLabel(color: Color, text: String, modifier: Modifier = Modifier) {
@@ -455,6 +496,33 @@ fun ConfirmDialog(
     )
 }
 
+/** 带一个输入框的提示框：一张玻璃，标题、带标题的输入框、底部等宽的两个键（SPEC §5.5） */
+@Composable
+fun InputDialog(
+    title: String,
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.glass(Metrics.dialogShape, Palette.glassDialog),
+        title = { Text(title, style = Type.dialogTitle, color = Palette.textPrimary) },
+        text = { LabeledField(label, value, onValueChange) },
+        confirmButton = {
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassButton("取消", onDismiss, Modifier.weight(1f))
+                PrimaryButton(confirmText, onConfirm, Modifier.weight(1f))
+            }
+        },
+        shape = Metrics.dialogShape,
+        containerColor = Color.Transparent,
+    )
+}
+
 /** 居中的提示框：和确认框同一张玻璃，只说一件事，底部只有一个键 */
 @Composable
 fun NoticeDialog(title: String, text: String, onDismiss: () -> Unit) {
@@ -466,6 +534,88 @@ fun NoticeDialog(title: String, text: String, onDismiss: () -> Unit) {
         confirmButton = {
             Row(Modifier.fillMaxWidth().padding(top = 16.dp)) {
                 PrimaryButton("好", onDismiss, Modifier.weight(1f))
+            }
+        },
+        shape = Metrics.dialogShape,
+        containerColor = Color.Transparent,
+    )
+}
+
+/** 看大图：盖住整个屏幕的黑底，图片按屏幕等比放大到放得下为止。点一下或者按返回键关掉（SPEC §5.5） */
+@Composable
+fun ImageViewerDialog(path: String, onDismiss: () -> Unit) {
+    // 解出的图要放得下整扇窗口，取窗口短边的像素数做采样下限
+    val window = LocalWindowInfo.current.containerSize
+    val edge = remember(window) { minOf(window.width, window.height) }
+    var bitmap by remember(path) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(path) {
+        val decoded = withContext(Dispatchers.IO) { decodeSampled(path, edge) }?.asImageBitmap()
+        // 钉回主线程再画；Robolectric 的调度器不切线程，IO 上回来会直接在 IO 线程写状态
+        withContext(Dispatchers.Main.immediate) {
+            // 图坏了就关掉，别让人卡在一层黑上
+            if (decoded == null) onDismiss() else bitmap = decoded
+        }
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable(onClickLabel = "关闭", onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            bitmap?.let {
+                Image(it, contentDescription = File(path).name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
+        }
+    }
+}
+
+/** 降采样解码，采样倍数是 2 的幂，两边都还够 [edge] 大才再降一半。用 ImageDecoder 不用 BitmapFactory：只有它按照片自带的方向转正，相机拍的竖图才不是横的（SPEC §5.5） */
+internal fun decodeSampled(path: String, edge: Int): Bitmap? = runCatching {
+    val source = ImageDecoder.createSource(File(path))
+    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        var sample = 1
+        while (info.size.width / (sample * 2) >= edge && info.size.height / (sample * 2) >= edge) sample *= 2
+        decoder.setTargetSampleSize(sample)
+        // 和原来 BitmapFactory 给的一样是软件位图
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    }
+}.getOrNull()
+
+/** 操作清单里的一行 */
+class Action(val label: String, val icon: ImageVector, val run: () -> Unit)
+
+/** 操作清单：和确认框同一张玻璃，标题下面每行是一个操作，点一行就做这件事并关掉清单，底部只有「取消」 */
+@Composable
+fun ActionListDialog(title: String, actions: List<Action>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.glass(Metrics.dialogShape, Palette.glassDialog),
+        title = { Text(title, style = Type.dialogTitle, color = Palette.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column {
+                for (action in actions) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(Metrics.actionRowShape)
+                            .clickable {
+                                onDismiss()
+                                action.run()
+                            }
+                            .padding(Metrics.actionRowInner),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(action.icon, contentDescription = null, tint = Palette.textSecondary, modifier = Modifier.size(Metrics.actionIconSize))
+                        Text(action.label, style = Type.rowTitle, color = Palette.textPrimary, modifier = Modifier.padding(start = Metrics.actionLabelGap))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+                GlassButton("取消", onDismiss, Modifier.weight(1f))
             }
         },
         shape = Metrics.dialogShape,

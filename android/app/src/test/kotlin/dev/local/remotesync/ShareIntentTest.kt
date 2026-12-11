@@ -228,7 +228,7 @@ class ShareIntentTest {
                 Message(newId(), mac.id, MessageDirection.SENT, MessageKind.TEXT, createdAt = System.currentTimeMillis()),
             )
             assertEquals(1, archive.messages(mac.id).size)
-            archive.removeAll(mac.id)
+            archive.remove(archive.messages(mac.id))
         }
         viewModel.share(listOf(Uri.fromFile(source)), "说明")
         awaitAttachment(viewModel, mac.id)

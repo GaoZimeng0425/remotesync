@@ -52,6 +52,8 @@ data class FileMeta(
     val mimeType: String,
     val fileSize: Long,
     val createdAt: Long,
+    /** 文件在发送方的最后修改时间，Unix 毫秒；0 是发送方读不到。旧版本的请求不带它，按 0 处理 */
+    val modifiedAt: Long = 0,
 ) {
     /** 文件名可能含非 ASCII 字符，不能直接进 HTTP 头：整段 JSON 走 base64 */
     val headerValue: String get() = Base64.getEncoder().encodeToString(Wire.encode(this))
@@ -78,7 +80,7 @@ data class FileMeta(
                 throw ProtocolError.BadRequest("文件信息无法解析")
             }
             meta.validate()
-            return meta
+            return meta.copy(modifiedAt = maxOf(0L, meta.modifiedAt))
         }
     }
 }
@@ -94,6 +96,25 @@ data class ErrorResponse(
     val error: String,
     val message: String,
 )
+
+/** [id] 是媒体库里这一行的编号，十进制数字串 */
+@Serializable
+data class Screenshot(
+    val id: String,
+    val fileName: String,
+    val mimeType: String,
+    val fileSize: Long,
+    val createdAt: Long,
+    val width: Int,
+    val height: Int,
+)
+
+@Serializable
+data class ScreenshotPage(val items: List<Screenshot>)
+
+/** 取回的文件随后按普通的文件消息送达，[id] 就是那条消息的 ID */
+@Serializable
+data class FetchResponse(val id: String)
 
 object Wire {
     const val contentType = "application/json; charset=utf-8"

@@ -24,7 +24,6 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.HttpRetryException
-import java.net.SocketTimeoutException
 import java.net.URL
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -43,23 +42,32 @@ class PeerClient(val peer: Peer) {
         return exchange(connection) { it.write(bytes) }.decode()
     }
 
-    suspend fun sendFile(meta: FileMeta, file: File, progress: (Float) -> Unit = {}): Receipt {
+    suspend fun sendFile(
+        meta: FileMeta,
+        file: File,
+        progress: (sent: Long, total: Long) -> Unit = { _, _ -> },
+        onConnect: (HttpURLConnection) -> Unit = {},
+        cancelled: () -> Boolean = { false },
+    ): Receipt {
         val connection = open(peer.host, peer.port, "POST", Router.filesPath, uploadTimeout).apply {
             setRequestProperty("Content-Type", "application/octet-stream")
             setRequestProperty(FileMeta.headerName, meta.headerValue)
             setFixedLengthStreamingMode(file.length())
         }
+        // 连接在这里交出去，外面才断得掉正在传的那一份
+        onConnect(connection)
         return exchange(connection) { output ->
             var sent = 0L
             val total = file.length().coerceAtLeast(1)
             file.inputStream().buffered(CHUNK).use { input ->
                 val buffer = ByteArray(CHUNK)
                 while (true) {
+                    if (cancelled()) throw IOException("上传已取消")
                     val count = input.read(buffer)
                     if (count < 0) break
                     output.write(buffer, 0, count)
                     sent += count
-                    progress(sent.toFloat() / total)
+                    progress(sent, total)
                 }
             }
         }.decode()
@@ -142,13 +150,8 @@ private suspend fun exchange(connection: HttpURLConnection, write: ((OutputStrea
         // 流式请求收到 401 时 JDK 直接抛这个异常，不给读响应体。直连 Tailscale 对端，只有 401 一种可能
         throw SendFailure.Rejected(401, "unauthorized", null)
     } catch (broken: IOException) {
-        throw SendFailure.Transport(transportText(broken))
+        throw SendFailure.Unreachable(broken)
     } finally {
         connection.disconnect()
     }
-}
-
-private fun transportText(broken: IOException): String = when (broken) {
-    is SocketTimeoutException -> "等待对方设备响应超时，请确认对方已打开 RemoteSync 且 Tailscale 在线"
-    else -> "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
 }

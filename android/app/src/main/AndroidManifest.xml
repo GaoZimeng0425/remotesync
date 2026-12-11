@@ -12,6 +12,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 允许已配对的设备取这台设备的截图：要读媒体库里 Screenshots 目录下的图片 -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- Android 12 及更早的系统上读图片用这个 -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!-- 收到的安装包点了就交给系统安装器。同样是不进 Play 商店的个人工具，自己设备之间传的包自己装 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 不进 Play 商店的个人工具，要靠它申请忽略电池优化才能在熄屏后继续接收 -->
     <uses-permission
         android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
@@ -60,6 +68,11 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- 新消息通知上的「复制」按钮，只有应用自己发的 PendingIntent 能送到 -->
+        <receiver
+            android:name=".service.NotificationActions"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -71,23 +71,39 @@ public enum SendFailure: Error, Sendable, Hashable {
 
 public enum FailureText {
     public static func describe(_ error: any Error) -> String {
+        describe(error, host: nil, status: nil)
+    }
+
+    /// 连接没走通时，[status] 是此刻本机的 Tailscale 状态，[host] 是对端记的地址。有它们才能把「谁没连上」说准
+    public static func describe(_ error: any Error, host: String?, status: TailscaleStatus?) -> String {
         switch error {
         case let failure as SendFailure:
             describe(failure)
         case let error as ProtocolError:
             error.message
         case let urlError as URLError:
-            transport(urlError.errorCode, fallback: urlError.localizedDescription)
+            transport(urlError.errorCode, fallback: urlError.localizedDescription, host: host, status: status)
         default:
             error.localizedDescription
         }
     }
 
+    /// 这一类失败是在连对方的路上断的，问一下 Tailscale 能说得更准
+    public static func isConnectionTrouble(_ error: any Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        return connectionCodes.contains(urlError.errorCode)
+    }
+
+    private static let connectionCodes: Set<Int> = [
+        NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost,
+        NSURLErrorDNSLookupFailed, NSURLErrorTimedOut,
+    ]
+
     public static func describe(_ failure: SendFailure) -> String {
         switch failure {
         case let .rejected(_, code, message):
             switch code {
-            case "unauthorized": "配对已失效，请重新配对"
+            case "unauthorized": pairingExpired
             case "declined": "对方拒绝了配对"
             case "not_in_foreground": "请在对方设备打开 RemoteSync 后重试"
             case "busy": "对方正忙，稍后再试"
@@ -102,13 +118,43 @@ public enum FailureText {
         }
     }
 
-    private static func transport(_ code: Int, fallback: String) -> String {
+    /// 连接层面没走通。能确切分清的说清楚：本机的 Tailscale 没连着、要重新登录、对方在 Tailscale 上不在线、对方的名字解析不了。其余的不猜
+    private static func transport(_ code: Int, fallback: String, host: String?, status: TailscaleStatus?) -> String {
+        if let status {
+            if let local = localTrouble(backendState: status.backendState) {
+                return local
+            }
+            if let host, let device = status.device(forHost: host), !device.online {
+                return "对方设备在 Tailscale 上不在线\(Formatters.lastSeen(device.lastSeen))。请在对方设备打开 Tailscale 后重试"
+            }
+        }
         switch code {
-        case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost,
-             NSURLErrorDNSLookupFailed, NSURLErrorTimedOut:
-            "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+            return nameNotResolved(host)
+        case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut:
+            return unreachable
         default:
-            fallback
+            return fallback
         }
     }
+
+    /// 本机的 Tailscale 没在正常运行时该说的那一句。在运行，或者旧版本的输出里没有这个键，是 nil
+    static func localTrouble(backendState: String?) -> String? {
+        switch backendState {
+        case "NeedsLogin": "这台设备的 Tailscale 需要重新登录。在菜单栏的 Tailscale 里登录后重试"
+        case "Running", nil, "": nil
+        default: "这台设备没有连上 Tailscale。请先打开 Tailscale 再重试"
+        }
+    }
+
+    static func nameNotResolved(_ host: String?) -> String {
+        let name = host.map { "「\($0)」" } ?? ""
+        return "解析不了对方的名字\(name)。请确认这台设备的 Tailscale 已连接，再检查地址有没有填对"
+    }
+
+    static let unreachable = "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
+    /// 对方那台机器是通的，端口上却没有程序在听。多半是 RemoteSync 没开，不敢说死，所以带「多半」
+    static let notListening = "对方多半没有打开 RemoteSync。请在对方设备打开 RemoteSync 后重试"
+    /// 401：对方在接收，只是不认这台设备
+    static let pairingExpired = "配对已失效，请重新配对"
 }

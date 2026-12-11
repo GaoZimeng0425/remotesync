@@ -19,6 +19,15 @@ public enum DeliveryState: Codable, Sendable, Hashable {
     case failed(message: String)
 }
 
+/// 消息上能做的操作，右键菜单按这个顺序出。还在路上的文件只有取消发送，还在路上的文字一个都没有
+public enum MessageAction: Hashable, Sendable {
+    case copy
+    case open
+    case showInFinder
+    case delete
+    case cancelSend
+}
+
 public struct Message: Identifiable, Codable, Sendable, Hashable {
     public var id: UUID
     public var peerID: UUID
@@ -68,6 +77,24 @@ public struct Message: Identifiable, Codable, Sendable, Hashable {
 
     public var isImage: Bool { (mimeType ?? "").hasPrefix("image/") }
 
+    /// 已入队或发送中的发出消息，不给「删除」的入口，取消发送不看它
+    public var isOnTheWay: Bool {
+        direction == .sent && (state == .queued || state == .sending)
+    }
+
+    /// 消息上能做的操作，菜单照这个顺序出。[fileExists] 是发完以后文件还在不在
+    public func actions(fileExists: Bool) -> [MessageAction] {
+        if isOnTheWay {
+            return kind == .file ? [.cancelSend] : []
+        }
+        switch kind {
+        case .text:
+            return [.copy, .delete]
+        case .file:
+            return fileExists ? [.open, .showInFinder, .delete] : [.delete]
+        }
+    }
+
     public var fileSizeText: String { fileSize.map(Formatters.fileSize) ?? "" }
 
     /// 一行摘要：文字折成一行，文件只留名字
@@ -90,6 +117,8 @@ public struct Peer: Identifiable, Codable, Sendable, Hashable {
     public var platform: String?
     /// 对端已知的 Tailscale IP。收到消息时按来源地址认对端，host 是域名时靠它对上
     public var addresses: [String]?
+    /// 本机给这台设备起的别名，只存在本机（SPEC §4.1）
+    public var alias: String?
     public var createdAt: Int64
 
     public init(
@@ -100,6 +129,7 @@ public struct Peer: Identifiable, Codable, Sendable, Hashable {
         token: String,
         platform: String? = nil,
         addresses: [String]? = nil,
+        alias: String? = nil,
         createdAt: Int64 = Time.nowMilliseconds()
     ) {
         self.id = id
@@ -109,6 +139,7 @@ public struct Peer: Identifiable, Codable, Sendable, Hashable {
         self.token = token
         self.platform = platform
         self.addresses = addresses
+        self.alias = alias
         self.createdAt = createdAt
     }
 
@@ -148,10 +179,30 @@ public struct LocalConfig: Codable, Sendable, Hashable {
     public var deviceName: String
     public var port: Int
     public var token: String
+    public var enterToSend: Bool = false
+    public var arrivalSoundAndBounce: Bool = true
 
-    public init(deviceName: String, port: Int = LocalConfig.defaultPort, token: String = Tokens.generate()) {
+    public init(
+        deviceName: String,
+        port: Int = LocalConfig.defaultPort,
+        token: String = Tokens.generate(),
+        enterToSend: Bool = false,
+        arrivalSoundAndBounce: Bool = true
+    ) {
         self.deviceName = deviceName
         self.port = port
         self.token = token
+        self.enterToSend = enterToSend
+        self.arrivalSoundAndBounce = arrivalSoundAndBounce
+    }
+
+    /// 旧配置没有 enterToSend 和 arrivalSoundAndBounce 这两个键。解不出来 ConfigStore 会当成没有配置、把令牌换掉，已配对的设备就全失效了
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        deviceName = try container.decode(String.self, forKey: .deviceName)
+        port = try container.decode(Int.self, forKey: .port)
+        token = try container.decode(String.self, forKey: .token)
+        enterToSend = try container.decodeIfPresent(Bool.self, forKey: .enterToSend) ?? false
+        arrivalSoundAndBounce = try container.decodeIfPresent(Bool.self, forKey: .arrivalSoundAndBounce) ?? true
     }
 }

@@ -9,6 +9,10 @@ public struct TailscaleDevice: Identifiable, Sendable, Hashable {
     public var addresses: [String]
     public var online: Bool
     public var isSelf: Bool
+    /// 最近一次在线的时刻。此刻在线，或者读不出来时是 nil
+    public var lastSeen: Date? = nil
+    /// 此刻在用的直连地址；空串是没有直连。在线但空闲的设备也是空，`Relay` 不是它的反面
+    public var curAddr: String = ""
 
     public var id: String { key }
 
@@ -28,12 +32,33 @@ public struct TailscaleStatus: Sendable {
     public let selfDevice: TailscaleDevice
     public let peers: [TailscaleDevice]
     public let magicDNSSuffix: String?
+    /// 本机 Tailscale 后端的状态，`Running` 才是连着。旧版本的输出里没有这个键
+    public var backendState: String? = nil
 
     /// 按 IP 找设备（配对时把来源 IP 换成 MagicDNS 名用）
     public func device(address: String) -> TailscaleDevice? {
         ([selfDevice] + peers).first { device in
             device.addresses.contains { NetPolicy.sameAddress($0, address) }
         }
+    }
+
+    /// 按对端记的地址找设备：MagicDNS 名不分区大小写和末尾的点，或者是它的一个 IP
+    public func device(forHost host: String) -> TailscaleDevice? {
+        let dots = CharacterSet(charactersIn: ".")
+        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: ".[]")).lowercased()
+        return ([selfDevice] + peers).first { device in
+            device.dnsName?.trimmingCharacters(in: dots).lowercased() == bare
+                || device.addresses.contains { NetPolicy.sameAddress($0, bare) }
+        }
+    }
+
+    /// `LastSeen` 是带小数秒的 UTC 时间，小数位数不固定，系统的时间格式化器不认。截掉小数部分再解析。在线时它是零值，不当成时刻
+    private static func moment(_ raw: String?) -> Date? {
+        guard let raw, !raw.hasPrefix("0001-01-01") else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        let whole = raw.prefix(while: { $0 != "." })
+        return formatter.date(from: whole.hasSuffix("Z") ? String(whole) : "\(whole)Z")
     }
 
     public enum Failure: Error, Sendable {
@@ -88,7 +113,9 @@ public struct TailscaleStatus: Sendable {
                 os: (dict?["OS"] as? String) ?? "",
                 addresses: (dict?["TailscaleIPs"] as? [String]) ?? [],
                 online: (dict?["Online"] as? Bool) ?? false,
-                isSelf: isSelf
+                isSelf: isSelf,
+                lastSeen: moment(dict?["LastSeen"] as? String),
+                curAddr: (dict?["CurAddr"] as? String) ?? ""
             )
         }
         guard let selfDevice = device(root["Self"] as? [String: Any], isSelf: true) else {
@@ -103,7 +130,8 @@ public struct TailscaleStatus: Sendable {
         return TailscaleStatus(
             selfDevice: selfDevice,
             peers: peers,
-            magicDNSSuffix: root["MagicDNSSuffix"] as? String
+            magicDNSSuffix: root["MagicDNSSuffix"] as? String,
+            backendState: root["BackendState"] as? String
         )
     }
 }

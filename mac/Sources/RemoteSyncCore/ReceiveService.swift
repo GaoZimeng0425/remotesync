@@ -103,6 +103,12 @@ public final class ReceiveService: Receiving {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appending(path: FileName.sanitized(meta.fileName))
         try FileManager.default.moveItem(at: temporaryURL, to: destination)
+        // 设不上不算错，文件照常算收到（SPEC §3.4）
+        if meta.modifiedAt > 0 {
+            try? FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: TimeInterval(meta.modifiedAt) / 1000)], ofItemAtPath: destination.path
+            )
+        }
         // 以实际落盘的字节数为准，不信任对方报的数
         let attributes = try FileManager.default.attributesOfItem(atPath: destination.path)
         let message = Message(

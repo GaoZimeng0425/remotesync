@@ -21,8 +21,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +55,7 @@ import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageKind
 import dev.local.remotesync.data.MessageState
 import dev.local.remotesync.data.Peer
+import dev.local.remotesync.data.displayName
 import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.ServerState
 
@@ -73,7 +77,7 @@ private object Routes {
 
 /** 宽度不小于 720dp 时左边设备列表、右边会话；窄屏靠导航切换 */
 @Composable
-fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?) {
+fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?, onOpenRequestConsumed: () -> Unit = {}) {
     val rows by viewModel.rows.collectAsStateWithLifecycle()
     val peers by viewModel.peers.collectAsStateWithLifecycle()
     val serverState by viewModel.serverState.collectAsStateWithLifecycle()
@@ -81,16 +85,22 @@ fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?) {
     val selected by viewModel.selected.collectAsStateWithLifecycle()
     val paired by viewModel.paired.collectAsStateWithLifecycle()
     val removalNotice by viewModel.removalNotice.collectAsStateWithLifecycle()
+    val deleteNotice by viewModel.deleteNotice.collectAsStateWithLifecycle()
+    val renameNotice by viewModel.renameNotice.collectAsStateWithLifecycle()
     val twoPane = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= Metrics.twoPaneMinWidth
 
     val single = rememberNavController()
     val detail = rememberNavController()
     var removing by remember { mutableStateOf<Peer?>(null) }
+    var clearing by remember { mutableStateOf<Peer?>(null) }
+    var deviceMenu by remember { mutableStateOf<Peer?>(null) }
+    var renaming by remember { mutableStateOf<Peer?>(null) }
+    var renameInput by remember { mutableStateOf("") }
 
     fun openSession(peerId: String) {
         viewModel.select(peerId)
         if (twoPane) {
-            // 已经停在会话页就只换选中项：重新导航会重建 HOME，输入框里打到一半的字会被清掉
+            // 已经停在会话页就只换选中项：重新导航会重建 HOME，会话要滚回底部
             if (detail.currentBackStackEntry?.destination?.route != Routes.HOME) {
                 detail.navigate(Routes.HOME) { popUpTo(Routes.HOME) { inclusive = true } }
             }
@@ -109,13 +119,13 @@ fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?) {
         if (paired > 0) (if (twoPane) detail else single).popBackStack()
     }
     val onOpen: (PeerRow) -> Unit = { row -> openSession(row.peer.id) }
-    val onRemove: (Peer) -> Unit = { removing = it }
+    val onDeviceMenu: (Peer) -> Unit = { deviceMenu = it }
 
     if (twoPane) {
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxHeight().weight(0.36f)) {
                 DevicePane(rows, serverState, selected, onOpen, onAdd = { detail.navigate(Routes.ADD) },
-                    onSettings = { detail.navigate(Routes.SETTINGS) }, onRemove = onRemove)
+                    onSettings = { detail.navigate(Routes.SETTINGS) }, onDeviceMenu = onDeviceMenu)
             }
             NavHostSnap(detail, startDestination = Routes.HOME, modifier = Modifier.fillMaxHeight().weight(0.64f)) {
                 composable(Routes.HOME) {
@@ -124,7 +134,11 @@ fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?) {
                         // 一台设备都没有时左边已经说了怎么添加，右边只铺光晕，两栏看起来是一整块
                         peers.isEmpty() -> EmptyDetail()
                         peer == null -> EmptyDetail("从左边选一台设备开始会话")
-                        else -> ChatPane(peer, viewModel, onBack = null)
+                        else -> ChatPane(
+                            peer, viewModel, onBack = null,
+                            openMessageId = openRequest?.takeIf { it.peerId == peer.id }?.openMessageId,
+                            onOpenRequestConsumed = onOpenRequestConsumed,
+                        )
                     }
                 }
                 secondaryRoutes(detail, viewModel)
@@ -134,7 +148,7 @@ fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?) {
         NavHostSnap(single, startDestination = Routes.DEVICES) {
             composable(Routes.DEVICES) {
                 DevicePane(rows, serverState, null, onOpen, onAdd = { single.navigate(Routes.ADD) },
-                    onSettings = { single.navigate(Routes.SETTINGS) }, onRemove = onRemove)
+                    onSettings = { single.navigate(Routes.SETTINGS) }, onDeviceMenu = onDeviceMenu)
             }
             composable("chat/{peerId}") { entry ->
                 val peer = peers.firstOrNull { it.id == entry.arguments?.getString("peerId") }
@@ -142,7 +156,11 @@ fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?) {
                     // 会话开着的时候设备被移除了
                     LaunchedEffect(Unit) { single.popBackStack() }
                 } else {
-                    ChatPane(peer, viewModel, onBack = { single.popBackStack() })
+                    ChatPane(
+                        peer, viewModel, onBack = { single.popBackStack() },
+                        openMessageId = openRequest?.takeIf { it.peerId == peer.id }?.openMessageId,
+                        onOpenRequestConsumed = onOpenRequestConsumed,
+                    )
                 }
             }
             secondaryRoutes(single, viewModel)
@@ -160,7 +178,7 @@ fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?) {
     }
     removing?.let { peer ->
         ConfirmDialog(
-            title = "移除「${peer.name}」？",
+            title = "移除「${peer.displayName}」？",
             text = "会话记录和收到的文件都会删掉，对方那边的记录不受影响。" +
                 "对方仍持有这台设备的访问令牌，要彻底拒绝它，请在设置里重新生成令牌。",
             confirmText = "移除",
@@ -172,8 +190,57 @@ fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?) {
             confirmDanger = true,
         )
     }
+    deviceMenu?.let { peer ->
+        // 会话里一条消息都没有时没有可清空的，不列这一行
+        val empty = rows.firstOrNull { it.peer.id == peer.id }?.latest == null
+        ActionListDialog(
+            title = peer.displayName,
+            actions = listOfNotNull(
+                Action("改名", Icons.Outlined.Edit) {
+                    renameInput = peer.displayName
+                    renaming = peer
+                },
+                if (empty) null else Action("清空会话", Icons.Outlined.DeleteSweep) { clearing = peer },
+                Action("移除设备", Icons.Outlined.PersonRemove) { removing = peer },
+            ),
+            onDismiss = { deviceMenu = null },
+        )
+    }
+    clearing?.let { peer ->
+        ConfirmDialog(
+            title = "清空与「${peer.displayName}」的会话？",
+            text = "本机上这个会话的消息和收到的文件会删除，正在发送的消息会留下。对方那边的记录不受影响。",
+            confirmText = "清空",
+            onConfirm = {
+                viewModel.clearConversation(peer.id)
+                clearing = null
+            },
+            onDismiss = { clearing = null },
+            confirmDanger = true,
+        )
+    }
     removalNotice?.let { text ->
         NoticeDialog(title = "移除设备", text = text, onDismiss = viewModel::dismissRemovalNotice)
+    }
+    renaming?.let { peer ->
+        InputDialog(
+            title = "给「${peer.displayName}」起个名字",
+            label = "名字",
+            value = renameInput,
+            onValueChange = { renameInput = it },
+            confirmText = "好",
+            onConfirm = {
+                viewModel.renamePeer(peer, renameInput)
+                renaming = null
+            },
+            onDismiss = { renaming = null },
+        )
+    }
+    renameNotice?.let { text ->
+        NoticeDialog(title = "改名", text = text, onDismiss = viewModel::dismissRenameNotice)
+    }
+    deleteNotice?.let { notice ->
+        NoticeDialog(title = notice.title, text = notice.text, onDismiss = viewModel::dismissDeleteNotice)
     }
 }
 
@@ -231,7 +298,7 @@ private fun DevicePane(
     onOpen: (PeerRow) -> Unit,
     onAdd: () -> Unit,
     onSettings: () -> Unit,
-    onRemove: (Peer) -> Unit,
+    onDeviceMenu: (Peer) -> Unit,
 ) {
     // 顶栏浮在设备列表上面，列表从它下面滚过
     GlassScreen(
@@ -262,7 +329,7 @@ private fun DevicePane(
                     item(key = "status") { StatusBanner(failed.message, onSettings) }
                 }
                 items(rows, key = { it.peer.id }) { row ->
-                    DeviceRow(row, selected = row.peer.id == selectedPeerId, onOpen = { onOpen(row) }, onRemove = { onRemove(row.peer) })
+                    DeviceRow(row, selected = row.peer.id == selectedPeerId, onOpen = { onOpen(row) }, onDeviceMenu = { onDeviceMenu(row.peer) })
                 }
             }
         }
@@ -270,12 +337,12 @@ private fun DevicePane(
 }
 
 @Composable
-private fun DeviceRow(row: PeerRow, selected: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
-    RowCard(selected = selected, onClick = onOpen, onLongClick = onRemove) {
+private fun DeviceRow(row: PeerRow, selected: Boolean, onOpen: () -> Unit, onDeviceMenu: () -> Unit) {
+    RowCard(selected = selected, onClick = onOpen, onLongClick = onDeviceMenu) {
         Avatar(row.peer.name)
         Spacer(Modifier.width(13.dp))
         Column(Modifier.weight(1f)) {
-            Text(row.peer.name, style = Type.rowTitle, color = Palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(row.peer.displayName, style = Type.rowTitle, color = Palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 preview(row.latest),
                 style = Type.caption,

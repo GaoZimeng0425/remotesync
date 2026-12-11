@@ -80,10 +80,20 @@ class SqliteMessageStore(context: Context) : SQLiteOpenHelper(context, DATABASE_
         read("SELECT * FROM messages WHERE state = ? $ORDER", arrayOf(state.name))
     }
 
-    override suspend fun removeAll(peerId: String) = io {
-        if (writableDatabase.delete(TABLE, "peer_id = ?", arrayOf(peerId)) > 0) {
-            counter.update { it + 1 }
+    // 一个事务里删完，删掉了才让界面重读一次。清空会话有几百条，逐条通知会让界面重读几百遍
+    override suspend fun remove(messages: List<Message>) = io {
+        val db = writableDatabase
+        var removed = 0
+        db.beginTransaction()
+        try {
+            for (message in messages) {
+                removed += db.delete(TABLE, "id = ? AND direction = ?", arrayOf(message.id, message.direction.name))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
+        if (removed > 0) counter.update { it + 1 }
     }
 
     override fun watch(peerId: String): Flow<List<Message>> =

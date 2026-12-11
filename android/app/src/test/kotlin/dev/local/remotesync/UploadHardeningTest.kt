@@ -84,6 +84,44 @@ class UploadHardeningTest {
         }
     }
 
+    /** 对方只关写端时引擎把请求体算作收完，要靠数字节才认得出半截文件（SPEC §3.4） */
+    @Test
+    fun halfUploadClosedGracefullyLeavesNoRecord() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val server = host.startServer()
+            host.registerPeer("127.0.0.1")
+            val connection = RawConnection(server.port!!)
+            connection.send(uploadHead(host.config.config.token, 1_000_000) + "a".repeat(1_000))
+            waitUntil { host.incomingFiles().size == 1 }
+            connection.closeWrite()
+            waitUntil { host.incomingFiles().isEmpty() }
+            assertTrue(host.messages.all.isEmpty())
+            assertTrue(host.paths.receivedDirectory.listFiles().isNullOrEmpty())
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
+    /** 守住 closeWrite 的含义：关的只是写端，对方的响应还读得到。不然上一条量的是硬断开 */
+    @Test
+    fun closingTheWriteSideKeepsTheReadSideUsable() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val server = host.startServer()
+            host.registerPeer("127.0.0.1")
+            val connection = RawConnection(server.port!!)
+            connection.send(uploadHead(host.config.config.token, 1_000) + "a".repeat(1_000))
+            waitUntil { host.messages.all.size == 1 }
+            connection.closeWrite()
+            assertTrue(String(connection.readToEnd(), Charsets.US_ASCII).startsWith("HTTP/1.1 200"))
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
     @Test
     fun stalledUploadIsClosedAfterTheIdleTimeout() = runBlocking {
         val host = Harness("甲")

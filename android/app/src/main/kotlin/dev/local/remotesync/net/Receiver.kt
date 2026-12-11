@@ -2,6 +2,7 @@ package dev.local.remotesync.net
 
 import dev.local.remotesync.data.AppPaths
 import dev.local.remotesync.data.FileName
+import dev.local.remotesync.data.FetchResponse
 import dev.local.remotesync.data.Ids
 import dev.local.remotesync.data.InfoResponse
 import dev.local.remotesync.data.LocalConfigSource
@@ -17,6 +18,8 @@ import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.PeerStore
 import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.Receipt
+import dev.local.remotesync.data.Screenshot
+import dev.local.remotesync.data.ScreenshotSource
 import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.Time
@@ -52,6 +55,14 @@ class Receiver(
 
     /** 每收到一条消息调用一次，界面用它提醒用户 */
     var onReceived: ((Message) -> Unit)? = null
+
+    /** 截图三个端点能不能用：设置里的开关开着，并且有读照片的权限。由 Graph 接上 */
+    var screenshotsEnabled: () -> Boolean = { false }
+
+    var screenshotSource: ScreenshotSource? = null
+
+    /** 把一张截图发给对端，返回那条文件消息的 ID。由 Graph 接上 */
+    var sendScreenshot: (suspend (Screenshot, String) -> String)? = null
 
     private val pairing = Mutex()
 
@@ -129,6 +140,8 @@ class Receiver(
         } catch (broken: IOException) {
             throw ProtocolError.InternalError("保存文件失败")
         }
+        // 对方读不到修改时间（0）时保持现在；设不上（假的返回值）不算错，文件照常算收到
+        if (meta.modifiedAt > 0) destination.setLastModified(meta.modifiedAt)
         val message = Message(
             id = id,
             peerId = peer.id,
@@ -145,5 +158,25 @@ class Receiver(
         )
         if (messages.append(message)) onReceived?.invoke(message)
         return messages.existingReceipt(id) ?: message.receipt
+    }
+
+    suspend fun recentScreenshots(remoteAddress: String): List<Screenshot> {
+        peers.peerByAddress(remoteAddress) ?: throw ProtocolError.Unauthorized
+        if (!screenshotsEnabled()) throw ProtocolError.ScreenshotsOff
+        return screenshotSource?.recent().orEmpty()
+    }
+
+    suspend fun screenshotThumbnail(id: String, remoteAddress: String): ByteArray? {
+        peers.peerByAddress(remoteAddress) ?: throw ProtocolError.Unauthorized
+        if (!screenshotsEnabled()) throw ProtocolError.ScreenshotsOff
+        return screenshotSource?.thumbnail(id)
+    }
+
+    suspend fun fetchScreenshot(id: String, remoteAddress: String): FetchResponse {
+        val peer = peers.peerByAddress(remoteAddress) ?: throw ProtocolError.Unauthorized
+        if (!screenshotsEnabled()) throw ProtocolError.ScreenshotsOff
+        val screenshot = screenshotSource?.find(id) ?: throw ProtocolError.NotFound
+        val send = sendScreenshot ?: throw ProtocolError.InternalError("取截图没有准备好")
+        return FetchResponse(send(screenshot, peer.id))
     }
 }

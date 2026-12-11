@@ -114,6 +114,15 @@ final class RawConnection: @unchecked Sendable {
     func cancel() {
         connection.cancel()
     }
+
+    /// 只关写端（发 FIN），读的那半边照旧能用
+    func closeWrite() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            connection.send(content: nil, contentContext: .finalMessage, completion: .contentProcessed { _ in
+                continuation.resume()
+            })
+        }
+    }
 }
 
 @MainActor
@@ -218,6 +227,46 @@ final class RawConnection: @unchecked Sendable {
         try await waitUntil { incomingFiles(host).isEmpty }
     }
 
+    /// 对方只关写端时读到的是正常的 EOF，不是硬断开。解析器不认请求体收完，不落记录
+    @Test func halfUploadClosedGracefullyLeavesNoRecord() async throws {
+        let host = try Harness(deviceName: "甲")
+        let server = try await startServer(host)
+        defer { Task { await server.stop() } }
+        try host.registerPeer(host: "127.0.0.1")
+        let port = try #require(server.port)
+
+        let connection = RawConnection(port: port)
+        try await connection.open()
+        try await connection.send(uploadHead(token: host.config.config.token, byteCount: 1_000_000) + String(repeating: "a", count: 1_000))
+        try await waitUntil { incomingFiles(host).count == 1 }
+        await connection.closeWrite()
+        let leftover = try await connection.readToEnd()
+        #expect(leftover.isEmpty)
+        try await waitUntil { incomingFiles(host).isEmpty }
+        #expect(host.messages.messages.isEmpty)
+        connection.cancel()
+    }
+
+    /// 守住 closeWrite 的含义：关的只是写端，对方的响应还读得到。不然上面那条量的是硬断开
+    @Test func closingTheWriteSideKeepsTheReadSideUsable() async throws {
+        let host = try Harness(deviceName: "甲")
+        let server = try await startServer(host)
+        defer { Task { await server.stop() } }
+        try host.registerPeer(host: "127.0.0.1")
+        let port = try #require(server.port)
+
+        let connection = RawConnection(port: port)
+        try await connection.open()
+        try await connection.send(uploadHead(token: host.config.config.token, byteCount: 1_000) + String(repeating: "a", count: 1_000))
+        try await waitUntil { host.messages.messages.count == 1 }
+        // 记录落下以后响应才写出来，等它进接收缓冲
+        try await Task.sleep(for: .milliseconds(200))
+        await connection.closeWrite()
+        let reply = try await connection.readToEnd()
+        #expect(String(decoding: reply.prefix(12), as: UTF8.self) == "HTTP/1.1 200")
+        connection.cancel()
+    }
+
     @Test func stalledUploadIsClosedAfterTheIdleTimeout() async throws {
         let host = try Harness(deviceName: "甲")
         let server = try await startServer(host) { $0.idleTimeout = .milliseconds(300) }
@@ -297,7 +346,7 @@ final class RawConnection: @unchecked Sendable {
         let orphan = Message(peerID: UUID(), direction: .sent, kind: .text, text: "对端没了", createdAt: 5, state: .queued)
         try messagesB.append(orphan)
 
-        let senderB = Sender(peers: peersB, messages: messagesB)
+        let senderB = Sender(peers: peersB, messages: messagesB, tailscale: { nil })
         senderB.requeueInterrupted()
 
         for message in messagesB.messages.prefix(2) {

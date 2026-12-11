@@ -171,9 +171,9 @@ public enum DevicePick: Equatable, Sendable {
 
 public enum DevicePicker {
     /// 名字完全相等的优先于包含它的，否则查「Mac」永远轮不到正好叫 Mac 的那台。
-    /// 对不上的时候候选列全部设备名，AI 拿到就能直接改参数重试。
+    /// 本机别名和对端报的名字都对得上（SPEC §5.5「设备改名」）。对不上的时候候选列全部显示名，AI 拿到就能直接改参数重试。
     public static func pick(_ query: String?, among peers: [Peer]) -> DevicePick {
-        let names = peers.map(\.name)
+        let names = peers.map(\.displayName)
         let trimmed = query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !peers.isEmpty else { return .nonePaired }
         guard !trimmed.isEmpty else {
@@ -181,12 +181,12 @@ public enum DevicePicker {
             return .ambiguous(candidates: names)
         }
         let needle = trimmed.lowercased()
-        let exact = peers.filter { $0.name.lowercased() == needle }
+        let exact = peers.filter { $0.name.lowercased() == needle || $0.displayName.lowercased() == needle }
         if exact.count == 1 { return .matched(exact[0]) }
-        if !exact.isEmpty { return .ambiguous(candidates: exact.map(\.name)) }
-        let partial = peers.filter { $0.name.lowercased().contains(needle) }
+        if !exact.isEmpty { return .ambiguous(candidates: exact.map(\.displayName)) }
+        let partial = peers.filter { $0.name.lowercased().contains(needle) || $0.displayName.lowercased().contains(needle) }
         if partial.count == 1 { return .matched(partial[0]) }
         if partial.isEmpty { return .notFound(candidates: names) }
-        return .ambiguous(candidates: partial.map(\.name))
+        return .ambiguous(candidates: partial.map(\.displayName))
     }
 }

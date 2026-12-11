@@ -1,14 +1,13 @@
 import Foundation
 import Synchronization
+import TestScratch
 import Testing
 @testable import RemoteSyncCore
 
 struct TimeoutError: Error {}
 
 func makeTempDirectory() -> URL {
-    let url = FileManager.default.temporaryDirectory.appending(path: "RemoteSyncTests-\(UUID().uuidString)")
-    try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    return url
+    TestScratch.make("RemoteSyncTests")
 }
 
 /// 不用固定 sleep，快且稳

@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -46,6 +47,8 @@ class MainActivity : ComponentActivity() {
 
     private val openRequest = MutableStateFlow<OpenRequest?>(null)
     private var shareGuard = ShareGuard.restore(null)
+    /** 通知上点过「打开」的那条消息。界面重建时系统照着当初那份意图重来一遍，同一条不能再打开一次 */
+    private var handledOpenMessageId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +58,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         shareGuard = ShareGuard.restore(savedInstanceState)
+        handledOpenMessageId = savedInstanceState?.getString(STATE_OPEN_MESSAGE)
         handleIntent(intent)
         setContent {
             RemoteSyncTheme {
@@ -66,7 +70,7 @@ class MainActivity : ComponentActivity() {
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                         .imePadding()
                 ) {
-                    MainScreen(viewModel, open)
+                    MainScreen(viewModel, open) { openRequest.value = null }
                 }
                 NotificationPermissionRequest()
             }
@@ -81,7 +85,14 @@ class MainActivity : ComponentActivity() {
     /** 通知与系统分享两条路都走这里 */
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
-        intent.getStringExtra(EXTRA_PEER_ID)?.let { openRequest.value = OpenRequest(it) }
+        intent.getStringExtra(EXTRA_PEER_ID)?.let { peerId ->
+            val messageId = intent.getStringExtra(EXTRA_MESSAGE_ID)?.takeIf { it != handledOpenMessageId }
+            if (messageId != null) {
+                handledOpenMessageId = messageId
+                NotificationManagerCompat.from(this).cancel(messageId.hashCode())
+            }
+            openRequest.value = OpenRequest(peerId, messageId)
+        }
         val shared = intent.sharedContent()
         if (shared == null) {
             // 沿用旧行为：把 Activity 的 Intent 换成新来的
@@ -102,6 +113,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         shareGuard.save(outState)
+        handledOpenMessageId?.let { outState.putString(STATE_OPEN_MESSAGE, it) }
     }
 
     override fun onStart() {
@@ -119,8 +131,14 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_PEER_ID = "peer_id"
+        const val EXTRA_MESSAGE_ID = "message_id"
+        const val ACTION_OPEN_FILE = "dev.local.remotesync.action.NOTICE_OPEN_FILE"
+        private const val STATE_OPEN_MESSAGE = "handled_open_message"
     }
 }
+
+/** 从通知或系统分享进来时要打开的会话。故意不按内容判等，每次请求都是新对象，同一个会话连开两次也各触发一次 */
+class OpenRequest(val peerId: String, val openMessageId: String? = null)
 
 /** 认出已经加进待发送的那份分享。Activity 重建时系统送来的可能还是最初那份 Intent，靠指纹把它认出来 */
 internal class ShareGuard private constructor(private var handled: Int?) {
@@ -143,9 +161,6 @@ internal class ShareGuard private constructor(private var handled: Int?) {
         )
     }
 }
-
-/** 从通知或系统分享进来时要打开的会话。故意不按内容判等，每次请求都是新对象，同一个会话连开两次也各触发一次 */
-class OpenRequest(val peerId: String)
 
 /** 系统分享进来的内容：文件与文字都可能有，两样都空就不算一次分享 */
 internal data class SharedContent(val uris: List<Uri>, val text: String?)

@@ -71,13 +71,16 @@ public struct FileMeta: Codable, Sendable, Hashable {
     public var mimeType: String
     public var fileSize: Int64
     public var createdAt: Int64
+    /// 文件在发送方那边的最后修改时间；0 是读不到（SPEC §3.3）
+    public var modifiedAt: Int64
 
     public init(
         id: UUID = UUID(),
         fileName: String,
         mimeType: String,
         fileSize: Int64,
-        createdAt: Int64 = Time.nowMilliseconds()
+        createdAt: Int64 = Time.nowMilliseconds(),
+        modifiedAt: Int64 = 0
     ) {
         self.id = id
         self.kind = "file"
@@ -85,6 +88,29 @@ public struct FileMeta: Codable, Sendable, Hashable {
         self.mimeType = mimeType
         self.fileSize = fileSize
         self.createdAt = createdAt
+        self.modifiedAt = modifiedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, fileName, mimeType, fileSize, createdAt, modifiedAt
+    }
+
+    /// 后加的字段，旧版本发的请求里没有它。带了 null 要算解析失败，所以先把它和「键不在」分开
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        kind = try container.decode(String.self, forKey: .kind)
+        fileName = try container.decode(String.self, forKey: .fileName)
+        mimeType = try container.decode(String.self, forKey: .mimeType)
+        fileSize = try container.decode(Int64.self, forKey: .fileSize)
+        createdAt = try container.decode(Int64.self, forKey: .createdAt)
+        modifiedAt = 0
+        if container.contains(.modifiedAt) {
+            guard try !container.decodeNil(forKey: .modifiedAt) else {
+                throw DecodingError.dataCorruptedError(forKey: .modifiedAt, in: container, debugDescription: "修改时间不是整数")
+            }
+            modifiedAt = max(0, try container.decode(Int64.self, forKey: .modifiedAt))
+        }
     }
 
     /// 文件名可能含非 ASCII 字符，不能直接进 HTTP 头：整段 JSON 走 base64
@@ -96,7 +122,12 @@ public struct FileMeta: Codable, Sendable, Hashable {
         guard let data = Data(base64Encoded: headerValue) else {
             throw ProtocolError.badRequest("文件信息无法解析")
         }
-        self = try Wire.decoder.decode(FileMeta.self, from: data)
+        do {
+            self = try Wire.decoder.decode(FileMeta.self, from: data)
+        } catch {
+            // 和 Android 说同一句话：它那边解不出文件信息也是这句，路由层的「内容无法解析」是给别的请求体的
+            throw ProtocolError.badRequest("文件信息无法解析")
+        }
         try validate()
     }
 
@@ -123,6 +154,47 @@ public struct ErrorResponse: Codable, Sendable, Hashable {
     public init(error: String, message: String) {
         self.error = error
         self.message = message
+    }
+}
+
+/// 对方媒体库里的一张截图（SPEC §3.2 与 §3.4，只有 Android 提供）
+public struct Screenshot: Codable, Sendable, Hashable, Identifiable {
+    public let id: String
+    public let fileName: String
+    public let mimeType: String
+    public let fileSize: Int64
+    public let createdAt: Int64
+    public let width: Int
+    public let height: Int
+
+    public init(id: String, fileName: String, mimeType: String, fileSize: Int64, createdAt: Int64, width: Int, height: Int) {
+        self.id = id
+        self.fileName = fileName
+        self.mimeType = mimeType
+        self.fileSize = fileSize
+        self.createdAt = createdAt
+        self.width = width
+        self.height = height
+    }
+
+    /// 拍摄时刻，和会话里消息的时间同一个写法
+    public var createdDate: Date { Date(milliseconds: createdAt) }
+}
+
+public struct ScreenshotPage: Codable, Sendable, Hashable {
+    public let items: [Screenshot]
+
+    public init(items: [Screenshot]) {
+        self.items = items
+    }
+}
+
+/// 取回的应答：文件随后按普通的文件消息送达，ID 就是这个
+public struct FetchResponse: Codable, Sendable, Hashable {
+    public let id: UUID
+
+    public init(id: UUID) {
+        self.id = id
     }
 }
 

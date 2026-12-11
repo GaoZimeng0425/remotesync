@@ -1,10 +1,17 @@
 import AppKit
 import RemoteSyncCore
 import ServiceManagement
+import Synchronization
 
 extension Notification.Name {
     /// 拖到 Dock 图标上的文件
     static let filesDroppedOnDock = Notification.Name("RemoteSync.filesDroppedOnDock")
+}
+
+/// 弹给用户看的一句话：做成了什么、还剩什么没做干净
+struct ActionNotice: Equatable {
+    let title: String
+    let text: String
 }
 
 @MainActor @Observable
@@ -47,26 +54,55 @@ final class AppModel {
     let sender: Sender
     let service: ReceiveService
     let pairing: PairingCoordinator
+    let screenshots: ScreenshotPicker
     let notice = ArrivalNotice()
 
     private(set) var serverState: ServerState = .stopped
-    var selectedPeerID: UUID?
+    var selectedPeerID: UUID? {
+        // 打开的正是发失败的那条消息所在的会话，Dock 图标上的「!」就是看到了
+        didSet { if sendBadge.openedConversation(selectedPeerID) { setDockBadge(nil) } }
+    }
     private(set) var tailscale: TailscaleStatus?
     private(set) var tailscaleError: String?
+    /// 读本机的 Tailscale 状态。测试换成定死的，结果才不跟着真机变
+    var readTailscale: () async throws -> TailscaleStatus = { try await TailscaleStatus.current() }
+    /// 侧栏状态点的刷新间隔
+    var tailscalePollInterval = Duration.seconds(30)
     var isAddingPeer = false
     var peerPendingRemoval: Peer?
-    /// 移除设备没移除干净时，弹给用户看的一句话
-    var removalNotice: String?
+    /// 要清空哪个设备的会话
+    var peerPendingClear: Peer?
+    /// 要给哪台设备改名，提示框靠它弹出
+    var peerPendingRename: Peer?
+    /// 改名提示框输入框里的文字，预填当前显示的名字
+    var renameDraft = ""
+    /// 删除、清空、移除没做干净时，弹给用户看的一句话
+    var actionNotice: ActionNotice?
     // 附件按会话分桶：为甲挑的附件不会跟着切到乙的会话里被发出去
     private(set) var attachments: [UUID: [Attachment]] = [:]
+    // 草稿按会话分桶：给甲输入的字不会跟到乙的输入框里。只在内存，关掉应用就没了
+    private(set) var drafts: [UUID: String] = [:]
     private(set) var composerErrors: [UUID: String] = [:]
     /// 把主窗口叫到前面；由窗口内容在出现时填上
     var bringWindowFront: (() -> Void)?
     /// 主窗口开着时消息已经在用户眼前，不用再弹提示条
     var isMainWindowShown = false
+    /// 收到消息时的两个提醒出口。RenderProbe 换成记数的，用例里不响铃、不弹提示条
+    var soundAndBounce: () -> Void
+    var showNotice: (ArrivalNotice.Item) -> Void
+    /// Dock 图标的角标写什么，nil 是擦掉。RenderProbe 换成记数的，用例里不碰 Dock
+    var setDockBadge: (String?) -> Void
+    /// 「✓」在 Dock 图标上留多久
+    var dockBadgeLinger = Duration.seconds(5)
+    private(set) var sendBadge = SendBadge()
+    private var dockBadgeTask: Task<Void, Never>?
+    private var activationToken: ObserverToken?
+    /// 「回到前台」这类应用级的通知从这里收。测试各塞一个自己的，不往全进程共用的默认中心上发
+    private let notifications: NotificationCenter
     private weak var mainWindow: NSWindow?
 
     private var server: HTTPServer?
+    @ObservationIgnored private var pasteShortcut: ObserverToken?
     private var started = false
 
     /// 给 AI 那边看的版本号，与「访达」里显示的同源
@@ -74,8 +110,9 @@ final class AppModel {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     }
 
-    init(paths: AppPaths) {
+    init(paths: AppPaths, notifications: NotificationCenter = .default) {
         self.paths = paths
+        self.notifications = notifications
         try? paths.prepare()
         config = ConfigStore(fileURL: paths.configFile, fallbackDeviceName: Self.computerName())
         peers = PeerStore(fileURL: paths.peersFile)
@@ -83,7 +120,30 @@ final class AppModel {
         sender = Sender(peers: peers, messages: messages)
         service = ReceiveService(config: config, peers: peers, messages: messages, paths: paths)
         pairing = PairingCoordinator()
+        let sessions = ScreenshotSessions()
+        screenshots = ScreenshotPicker(
+            list: { peer in try await sessions.client(for: peer).screenshots() },
+            thumbnail: { peer, id in try await sessions.client(for: peer).screenshotThumbnail(id: id) },
+            fetch: { peer, id in try await sessions.client(for: peer).fetchScreenshot(id: id) }
+        )
         selectedPeerID = peers.peers.first?.id
+        soundAndBounce = {
+            NSApp.requestUserAttention(.informationalRequest)
+            NSSound(named: "Pop")?.play()
+        }
+        showNotice = { [notice] item in notice.show(item) }
+        setDockBadge = { NSApplication.shared.dockTile.badgeLabel = $0 }
+        sender.onSettled = { [weak self] message, state in self?.sendSettled(message, state: state) }
+        let activation = notifications.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                if self?.sendBadge.appActivated() == true {
+                    self?.setDockBadge(nil)
+                }
+            }
+        }
+        activationToken = ObserverToken { notifications.removeObserver(activation) }
     }
 
     var selectedPeer: Peer? {
@@ -101,10 +161,12 @@ final class AppModel {
         pairing.onPending = { [weak self] in self?.showMainWindow() }
         notice.onShowInApp = { [weak self] peerID in self?.showMainWindow(at: peerID) }
         observeDockDrops()
+        observePasteShortcut()
         sender.requeueInterrupted()
         await restartServer()
         await startControlServer()
         await refreshTailscale()
+        startTailscalePolling()
     }
 
     // MARK: - 接收
@@ -165,7 +227,7 @@ final class AppModel {
 
     func refreshTailscale() async {
         do {
-            tailscale = try await TailscaleStatus.current()
+            tailscale = try await readTailscale()
             tailscaleError = nil
         } catch TailscaleStatus.Failure.executableNotFound {
             tailscale = nil
@@ -173,6 +235,40 @@ final class AppModel {
         } catch {
             tailscale = nil
             tailscaleError = "读取 Tailscale 设备列表失败；可以在下面手动输入对方地址。"
+        }
+    }
+
+    /// 侧栏每一行状态点的判断。读不出 Tailscale 时全部不显示
+    func presence(for peer: Peer) -> PeerPresence {
+        guard let tailscale else { return .unknown }
+        return tailscale.presence(forHost: peer.host, addresses: peer.addresses)
+    }
+
+    private var tailscalePollingTask: Task<Void, Never>?
+    private var tailscaleActiveObserver: (any NSObjectProtocol)?
+
+    /// 每 30 秒和回到前台时各读一次 Tailscale。已经在跑时再调不重复起
+    func startTailscalePolling() {
+        guard tailscalePollingTask == nil else { return }
+        tailscalePollingTask = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                do { try await Task.sleep(for: self.tailscalePollInterval) } catch { break }
+                await self.refreshTailscale()
+            }
+        }
+        tailscaleActiveObserver = notifications.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.refreshTailscale() }
+        }
+    }
+
+    func stopTailscalePolling() {
+        tailscalePollingTask?.cancel()
+        tailscalePollingTask = nil
+        if let tailscaleActiveObserver {
+            notifications.removeObserver(tailscaleActiveObserver)
+            self.tailscaleActiveObserver = nil
         }
     }
 
@@ -198,21 +294,108 @@ final class AppModel {
         do {
             left = try PeerRemoval.remove(peer, peers: peers, messages: messages)
         } catch {
-            return "没能移除「\(peer.name)」：\(error.localizedDescription)。这台设备还留在列表里，可以稍后再试一次。"
+            return "没能移除「\(peer.displayName)」：\(error.localizedDescription)。这台设备还留在列表里，可以稍后再试一次。"
         }
         attachments[peer.id] = nil
+        drafts[peer.id] = nil
         composerErrors[peer.id] = nil
         if selectedPeerID == peer.id {
             selectedPeerID = peers.peers.first?.id
         }
         guard !left.isEmpty else { return nil }
-        return "已移除「\(peer.name)」，但有 \(left.count) 个收到的文件没删掉。要腾出空间，可以在设置里点「收到的文件」旁边的「在访达中显示」，手动删除。"
+        return "已移除「\(peer.displayName)」，但有 \(left.count) 个收到的文件没删掉。\(Self.freeSpaceHint)"
+    }
+
+    /// 给设备起别名，空输入是清掉别名。返回 nil 表示存好了，否则是一句给用户看的话
+    func renamePeer(_ peer: Peer, to input: String) -> String? {
+        do {
+            try peers.rename(id: peer.id, alias: PeerAlias.normalize(input))
+            return nil
+        } catch {
+            return "名字没能保存下来：\(error.localizedDescription)。可以稍后再试一次。"
+        }
+    }
+
+    // MARK: - 删除消息
+
+    private static let freeSpaceHint = "要腾出空间，可以在设置里点「收到的文件」旁边的「在访达中显示」，手动删除。"
+
+    /// 删一条消息，连收到的文件一起。返回 nil 表示删干净，否则是一句给用户看的话
+    func deleteMessage(_ message: Message) -> String? {
+        guard !message.isOnTheWay else { return nil }
+        do {
+            let left = try MessageRemoval.remove([message], from: messages)
+            guard !left.isEmpty else { return nil }
+            return "消息已删除，但它的文件没删掉。\(Self.freeSpaceHint)"
+        } catch {
+            return "没能删除这条消息：\(error.localizedDescription)。它还留在会话里，可以稍后再试一次。"
+        }
+    }
+
+    /// 清空一个会话，在路上的消息留着。返回值同 deleteMessage
+    func clearConversation(peerID: UUID) -> String? {
+        let doomed = messages.messages(for: peerID).filter { !$0.isOnTheWay }
+        do {
+            let left = try MessageRemoval.remove(doomed, from: messages)
+            guard !left.isEmpty else { return nil }
+            return "已清空会话，但有 \(left.count) 个文件没删掉。\(Self.freeSpaceHint)"
+        } catch {
+            return "没能清空会话：\(error.localizedDescription)。消息还留在会话里，可以稍后再试一次。"
+        }
+    }
+
+    /// 取消一个还在路上的文件。返回 nil 表示取消完成，否则是一句给用户看的话
+    func cancelSend(_ message: Message) -> String? {
+        do {
+            try sender.cancelSend(message)
+            return nil
+        } catch {
+            return "没能取消发送：\(error.localizedDescription)。它还在发送，可以稍后再试一次。"
+        }
+    }
+
+    // MARK: - 看大图
+
+    /// 正在用快速预览看的图片（SPEC §5.5「图片气泡点开先看大图」）。预览关掉时 SwiftUI 把它置回 nil
+    var previewURL: URL?
+
+    func preview(_ message: Message) {
+        guard message.isImage, let url = message.fileURL, FileManager.default.fileExists(atPath: url.path) else { return }
+        previewURL = url
+    }
+
+    // MARK: - 诊断连接
+
+    /// 要诊断哪台设备，诊断页靠它弹出来
+    var peerPendingDiagnosis: Peer?
+    private(set) var diagnosis: ConnectionDiagnosis?
+    private(set) var isDiagnosing = false
+    /// 诊断要问外面的三处。测试换成定死的
+    var diagnosisProbes = Diagnoser.Probes.live()
+
+    /// 查一台设备能不能连上（SPEC §5.5「设备连接诊断」）。只查不改
+    func diagnose(_ peer: Peer) async {
+        isDiagnosing = true
+        diagnosis = nil
+        let result = await Diagnoser.run(peer: peer, probes: diagnosisProbes)
+        // 查到一半页关了，这一份不留；isDiagnosing 等下次打开时重新置
+        guard peerPendingDiagnosis?.id == peer.id else { return }
+        diagnosis = result
+        isDiagnosing = false
     }
 
     // MARK: - 发送
 
     func attachments(for peerID: UUID) -> [Attachment] {
         attachments[peerID] ?? []
+    }
+
+    func draft(for peerID: UUID) -> String {
+        drafts[peerID] ?? ""
+    }
+
+    func setDraft(_ text: String, for peerID: UUID) {
+        drafts[peerID] = text
     }
 
     func composerError(for peerID: UUID) -> String? {
@@ -236,6 +419,27 @@ final class AppModel {
 
     func removeAttachment(_ id: UUID, from peerID: UUID) {
         attachments[peerID]?.removeAll { $0.id == id }
+    }
+
+    /// 这次 ⌘V 要进待发送的文件，空数组表示照旧交给输入框。只认主窗口输入框里的按键；位图落进数据目录，原文件原样引用
+    func pastedFiles(for event: NSEvent, to peerID: UUID, from board: NSPasteboard = .general) -> [URL] {
+        guard PasteShortcut.isPlainPaste(event), let window = event.window, window === mainWindow,
+              window.firstResponder is NSTextView
+        else { return [] }
+        let attachable = PastedFiles.contents(of: board.pasteboardItems ?? [])
+        guard PasteShortcut.attaches(hasText: !(board.string(forType: .string) ?? "").isEmpty, attachable: attachable) else {
+            return []
+        }
+        var files: [URL] = []
+        for content in attachable {
+            do {
+                files.append(try PastedFiles.file(for: content, in: paths.pastedDirectory))
+            } catch {
+                composerErrors[peerID] = "剪贴板里的图片存不下来，可以换一张再试。"
+                return []
+            }
+        }
+        return files
     }
 
     /// 发出输入框里的文字和待发送附件，先文字后文件。返回 true 表示文字已入队，输入框可以清空。
@@ -293,6 +497,28 @@ final class AppModel {
         SMAppService.mainApp.status == .enabled
     }
 
+    var enterToSend: Bool { config.config.enterToSend }
+
+    func setEnterToSend(_ on: Bool) -> String? {
+        updateSetting { $0.enterToSend = on }
+    }
+
+    var arrivalSoundAndBounce: Bool { config.config.arrivalSoundAndBounce }
+
+    func setArrivalSoundAndBounce(_ on: Bool) -> String? {
+        updateSetting { $0.arrivalSoundAndBounce = on }
+    }
+
+    /// 设置里的开关落盘，存不下来时回一句给用户看的话
+    private func updateSetting(_ edit: (inout LocalConfig) -> Void) -> String? {
+        do {
+            try config.update(edit)
+            return nil
+        } catch {
+            return "开关没能保存下来：\(error.localizedDescription)。可以稍后再试一次。"
+        }
+    }
+
     func setLaunchAtLogin(_ enabled: Bool) -> String? {
         do {
             if enabled {
@@ -313,19 +539,51 @@ final class AppModel {
     /// 主窗口背后的 WindowAnchor 把自己所在的窗口交过来，用来判断它是不是最小化了
     func attachMainWindow(_ window: NSWindow) {
         mainWindow = window
+        window.level = mainWindowFloating ? .floating : .normal
+    }
+
+    /// 主窗口浮在别的普通窗口之上（SPEC §4.3）。只在这一次运行里有效，不记进设置
+    private(set) var mainWindowFloating = false
+
+    func setMainWindowFloating(_ on: Bool) {
+        mainWindowFloating = on
+        mainWindow?.level = on ? .floating : .normal
     }
 
     // MARK: - 私有
 
-    /// 主窗口正开着这条消息所在的会话、并且没最小化时，用户已经看得见，不再打扰；其余情况都弹提示条
-    private func announce(_ message: Message) {
-        let isWatching = NSApp.isActive && isMainWindowShown && mainWindow?.isMiniaturized != true
-        if isWatching && selectedPeerID == message.peerID { return }
-        if !isWatching {
-            NSApp.requestUserAttention(.informationalRequest)
-            NSSound(named: "Pop")?.play()
+    /// 应用在前台、主窗口开着没最小化
+    private func appIsInFront(_ appActive: Bool = NSApp.isActive) -> Bool {
+        appActive && isMainWindowShown && mainWindow?.isMiniaturized != true
+    }
+
+    /// 收到消息时怎么提醒由 ArrivalAlert 决定。internal 是给 RenderProbe 用的：它换掉两个出口再调
+    func announce(_ message: Message) {
+        switch ArrivalAlert.decide(
+            watching: appIsInFront(),
+            sameConversation: selectedPeerID == message.peerID,
+            soundAndBounce: config.config.arrivalSoundAndBounce
+        ) {
+        case .nothing: return
+        case .banner: break
+        case .bannerWithSoundAndBounce: soundAndBounce()
         }
-        notice.show(ArrivalNotice.Item(message: message, sender: peers.peer(id: message.peerID)?.name ?? "未知设备"))
+        showNotice(ArrivalNotice.Item(message: message, sender: peers.peer(id: message.peerID)?.displayName ?? "未知设备"))
+    }
+
+    /// 自己发的消息有了结果（SPEC §4.3）。用户正开着这个会话时结果已经在眼前，不用标。
+    /// internal 是给 RenderProbe 用的：[appActive] 由它传，测试进程成不了前台应用
+    func sendSettled(_ message: Message, state: DeliveryState, appActive: Bool = NSApp.isActive) {
+        guard let mark = SendBadge.Mark(state) else { return }
+        guard sendBadge.settle(mark, peerID: message.peerID, watching: appIsInFront(appActive) && selectedPeerID == message.peerID) else { return }
+        dockBadgeTask?.cancel()
+        setDockBadge(mark.label)
+        guard mark == .delivered else { return }
+        dockBadgeTask = Task {
+            try? await Task.sleep(for: dockBadgeLinger)
+            guard !Task.isCancelled, sendBadge.lingerEnded() else { return }
+            setDockBadge(nil)
+        }
     }
 
     private func showMainWindow(at peerID: UUID? = nil) {
@@ -343,6 +601,54 @@ final class AppModel {
         }
     }
 
+    /// 按键到窗口之前先看一眼。⌘V 在剪贴板里只有图片或文件时接住，不然输入框会把路径当字插进去，图片直接丢掉；回车看 takesEnter。
+    /// internal 是给 RenderProbe 用的：装上监听才能从 NSApp.sendEvent 走到这条路，不必把整个应用 start() 起来
+    func observePasteShortcut() {
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let taken = MainActor.assumeIsolated {
+                guard let self else { return false }
+                return self.takesPaste(event) || self.takesEnter(event)
+            }
+            return taken ? nil : event
+        }
+        if let monitor {
+            pasteShortcut = ObserverToken { NSEvent.removeMonitor(monitor) }
+        }
+    }
+
+    private func takesPaste(_ event: NSEvent) -> Bool {
+        guard let peerID = selectedPeerID else { return false }
+        let files = pastedFiles(for: event, to: peerID)
+        guard !files.isEmpty else { return false }
+        attach(urls: files, to: peerID)
+        return true
+    }
+
+    /// 开关开着时输入框里的回车就是发送（SPEC §5.5「发送键」）。带 ⌘ ⌥ ⌃ 的不接：⌘↵ 是发送键的键盘快捷键，其余交给输入框。
+    /// 接住的事件不再进输入框，空白草稿也接住，不然输入框会插一个没用的换行
+    private func takesEnter(_ event: NSEvent) -> Bool {
+        guard SendKey.isReturn(keyCode: Int64(event.keyCode)),
+              event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+              let peerID = selectedPeerID,
+              let window = event.window, window === mainWindow,
+              let view = window.firstResponder as? NSTextView,
+              SendKey.sends(
+                enterToSend: config.config.enterToSend,
+                command: false,
+                shift: event.modifierFlags.contains(.shift),
+                composing: view.hasMarkedText()
+              )
+        else { return false }
+        let draft = draft(for: peerID)
+        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments(for: peerID).isEmpty else {
+            return true
+        }
+        if sendDraft(draft, to: peerID) {
+            setDraft("", for: peerID)
+        }
+        return true
+    }
+
     private func handleDockDrop(_ urls: [URL]) {
         bringWindowFront?()
         if selectedPeerID == nil {
@@ -355,5 +661,34 @@ final class AppModel {
 
     private static func computerName() -> String {
         Host.current().localizedName ?? "Mac"
+    }
+}
+
+/// 持有一条系统监听；没人再持有它时监听随之撤掉
+private final class ObserverToken: @unchecked Sendable {
+    private let remove: @MainActor () -> Void
+
+    init(_ remove: @escaping @MainActor () -> Void) {
+        self.remove = remove
+    }
+
+    deinit {
+        MainActor.assumeIsolated { remove() }
+    }
+}
+
+/// 取截图的会话按对端缓存，地址、端口或令牌变了才换新的，和 Sender.client(for:) 一个做法
+private final class ScreenshotSessions: @unchecked Sendable {
+    private let state = Mutex([UUID: PeerClient]())
+
+    func client(for peer: Peer) -> PeerClient {
+        state.withLock { clients in
+            if let cached = clients[peer.id], cached.peer == peer {
+                return cached
+            }
+            let client = PeerClient(peer: peer)
+            clients[peer.id] = client
+            return client
+        }
     }
 }

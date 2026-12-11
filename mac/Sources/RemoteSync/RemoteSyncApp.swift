@@ -32,6 +32,11 @@ struct RemoteSyncApp: App {
             }
             CommandGroup(after: .toolbar) {
                 Button("打开接收文件夹") { model.revealReceivedFolder() }
+                Toggle("窗口置顶", isOn: Binding(
+                    get: { model.mainWindowFloating },
+                    set: { model.setMainWindowFloating($0) }
+                ))
+                .keyboardShortcut("p", modifiers: [.command, .option])
             }
         }
 

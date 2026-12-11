@@ -6,9 +6,13 @@ import dev.local.remotesync.data.AppPaths
 import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageArchive
 import dev.local.remotesync.data.PeerStore
+import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.SettingsStore
+import dev.local.remotesync.data.displayName
 import dev.local.remotesync.data.SqliteMessageStore
 import dev.local.remotesync.data.newId
+import dev.local.remotesync.media.MediaStoreScreenshots
+import dev.local.remotesync.media.PhotoPermission
 import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.ReceiveServer
 import dev.local.remotesync.net.Receiver
@@ -51,6 +55,18 @@ class Graph(context: Context) {
     val server = ReceiveServer(settings, receiver, paths)
     val sender = Sender(peers, messages, paths, scope)
 
+    init {
+        // 取截图的三个端点靠这三样干活，sender 建好了才能接
+        receiver.screenshotsEnabled = { settings.screenshotsAllowed.value && PhotoPermission.granted(app) }
+        receiver.screenshotSource = MediaStoreScreenshots(app.contentResolver)
+        receiver.sendScreenshot = { screenshot, peerId ->
+            val pending = newPendingFile()
+            // 拷到一半出错时副本已经清掉了
+            if (receiver.screenshotSource?.copyOriginal(screenshot.id, pending) != true) throw ProtocolError.NotFound
+            sender.sendFile(pending, screenshot.fileName, screenshot.mimeType, peerId).id
+        }
+    }
+
     private val hooked = AtomicBoolean()
 
     fun onActivityStarted() = foregroundActivities.incrementAndGet()
@@ -88,6 +104,6 @@ class Graph(context: Context) {
     }
 
     private fun notify(message: Message) {
-        notifications.showMessage(peers.peer(message.peerId)?.name ?: "未知设备", message)
+        notifications.showMessage(peers.peer(message.peerId)?.displayName ?: "未知设备", message)
     }
 }

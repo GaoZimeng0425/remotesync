@@ -47,7 +47,7 @@ import Testing
         b.service.pairApprover = ScriptedApprover(decision: true)
         let accepted = try await PeerClient.pair(host: "127.0.0.1", port: portB, announcing: a.config.config)
         try a.peers.upsert(Peer(name: "乙", host: "127.0.0.1", port: portB, token: accepted.token))
-        return Duo(host: a, other: b, runner: AgentRunner(peers: a.peers, sender: Sender(peers: a.peers, messages: a.messages)), serverA: serverA, serverB: serverB)
+        return Duo(host: a, other: b, runner: AgentRunner(peers: a.peers, sender: Sender(peers: a.peers, messages: a.messages, tailscale: { nil })), serverA: serverA, serverB: serverB)
     }
 
     @Test func listDevicesNamesPlatformAndAddress() async throws {
@@ -56,14 +56,14 @@ import Testing
         try host.peers.upsert(peer("Xiaomi Pad 9 Pro Max", platform: "android", host: "xiaomi-pad-9-pro-max.tail31b91.ts.net"))
         // IPv6 的地址要带方括号，不然和端口分不开
         try host.peers.upsert(peer("Linux 台式机", host: "fd7a:115c:a1e0::1a2b"))
-        let runner = AgentRunner(peers: host.peers, sender: Sender(peers: host.peers, messages: host.messages))
+        let runner = AgentRunner(peers: host.peers, sender: Sender(peers: host.peers, messages: host.messages, tailscale: { nil }))
         let text = try await runner.run(.listDevices)
         #expect(text == "MacBook Pro（macOS） 100.119.43.15:57290\nXiaomi Pad 9 Pro Max（android） xiaomi-pad-9-pro-max.tail31b91.ts.net:57290\nLinux 台式机 [fd7a:115c:a1e0::1a2b]:57290")
     }
 
     @Test func listDevicesWithoutDevicesSaysToPair() async throws {
         let host = try Harness()
-        let runner = AgentRunner(peers: host.peers, sender: Sender(peers: host.peers, messages: host.messages))
+        let runner = AgentRunner(peers: host.peers, sender: Sender(peers: host.peers, messages: host.messages, tailscale: { nil }))
         #expect(await reason(.listDevices, runner: runner) == "还没有已配对的设备，请先在 RemoteSync 里配对")
         #expect(await reason(.sendText(device: "iPad", text: "在吗"), runner: runner) == "还没有已配对的设备，请先在 RemoteSync 里配对")
     }
@@ -75,6 +75,17 @@ import Testing
         let sent = try #require(duo.host.messages.messages.first)
         #expect(text == "已把文字发到「乙」，消息 ID \(sent.id.uuidString)")
         #expect(duo.other.messages.messages.map(\.text) == ["你好乙"])
+    }
+
+    @Test func renamedDeviceIsNamedByTheAliasInTheSuccessMessage() async throws {
+        let duo = try await pair()
+        defer { Task { await duo.stop() } }
+        let peer = try #require(duo.host.peers.peers.first)
+        try duo.host.peers.rename(id: peer.id, alias: "平板")
+        let text = try await duo.runner.run(.sendText(device: "平板", text: "在吗"))
+        let sent = try #require(duo.host.messages.messages.first)
+        #expect(text == "已把文字发到「平板」，消息 ID \(sent.id.uuidString)")
+        #expect(duo.other.messages.messages.map(\.text) == ["在吗"])
     }
 
     @Test func sendFileReachesTheOtherSide() async throws {
@@ -97,7 +108,7 @@ import Testing
         let host = try Harness()
         // 端口 1 上没人听；不能用 57290，那上面可能正跑着用户真实的应用
         try host.peers.upsert(peer("乙", host: "127.0.0.1", port: 1))
-        let runner = AgentRunner(peers: host.peers, sender: Sender(peers: host.peers, messages: host.messages))
+        let runner = AgentRunner(peers: host.peers, sender: Sender(peers: host.peers, messages: host.messages, tailscale: { nil }))
         let url = makeTempDirectory().appending(path: "笔记.txt")
         try Data("你好".utf8).write(to: url)
         let expected = "没发到「乙」：无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
@@ -107,7 +118,7 @@ import Testing
 
     @Test func deviceProblemsListTheCandidates() async throws {
         let host = try Harness()
-        let runner = AgentRunner(peers: host.peers, sender: Sender(peers: host.peers, messages: host.messages))
+        let runner = AgentRunner(peers: host.peers, sender: Sender(peers: host.peers, messages: host.messages, tailscale: { nil }))
         // 地址各不相同，否则 PeerStore.upsert 会按同一台设备合并
         try host.peers.upsert(peer("MacBook Pro", host: "100.119.43.15"))
         try host.peers.upsert(peer("Mac mini", host: "100.119.43.16"))
@@ -134,5 +145,27 @@ import Testing
         defer { Task { await duo.stop() } }
         #expect(await reason(.sendText(device: nil, text: " \n "), runner: duo.runner) == "要发送的文字去掉首尾空白后是空的")
         #expect(duo.host.messages.messages.isEmpty)
+    }
+
+    @Test func listDevicesShowsTheAlias() async throws {
+        let host = try Harness()
+        var renamed = peer("MacBook Pro", platform: "macOS")
+        renamed.alias = "平板"
+        try host.peers.upsert(renamed)
+        let runner = AgentRunner(peers: host.peers, sender: Sender(peers: host.peers, messages: host.messages, tailscale: { nil }))
+        let text = try await runner.run(.listDevices)
+        #expect(text == "平板（macOS） 100.119.43.15:57290")
+    }
+
+    @Test func renamedDeviceIsPickedByAliasAndByReportedName() async throws {
+        let host = try Harness()
+        // 端口 1 上没人听；不能用 57290，那上面可能正跑着用户真实的应用
+        var renamed = peer("乙", host: "127.0.0.1", port: 1)
+        renamed.alias = "平板"
+        try host.peers.upsert(renamed)
+        let runner = AgentRunner(peers: host.peers, sender: Sender(peers: host.peers, messages: host.messages, tailscale: { nil }))
+        let expected = "没发到「平板」：无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
+        #expect(await reason(.sendText(device: "平板", text: "回信"), runner: runner) == expected)
+        #expect(await reason(.sendText(device: "乙", text: "回信"), runner: runner) == expected)
     }
 }

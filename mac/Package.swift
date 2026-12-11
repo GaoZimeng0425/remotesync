@@ -27,13 +27,18 @@ let package = Package(
             name: "RemoteSync",
             dependencies: ["RemoteSyncCore"]
         ),
+        // 两个测试目标共用的小件：临时目录怎么建、以前留下的怎么清
+        .target(
+            name: "TestScratch",
+            path: "Tests/Support"
+        ),
         .testTarget(
             name: "RemoteSyncCoreTests",
-            dependencies: ["RemoteSyncCore"]
+            dependencies: ["RemoteSyncCore", "TestScratch"]
         ),
         .testTarget(
             name: "RenderProbe",
-            dependencies: ["RemoteSync"]
+            dependencies: ["RemoteSync", "TestScratch"]
         ),
     ]
 )

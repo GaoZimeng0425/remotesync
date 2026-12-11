@@ -1,4 +1,5 @@
 import Foundation
+import TestScratch
 import Testing
 @testable import RemoteSync
 import RemoteSyncCore
@@ -7,7 +8,7 @@ import RemoteSyncCore
 @MainActor
 @Suite struct PeerRemovalTests {
     private func makeModel() throws -> (model: AppModel, peer: Peer) {
-        let root = FileManager.default.temporaryDirectory.appending(path: "RemoteSyncRemoval-\(UUID().uuidString)")
+        let root = TestScratch.make("RemoteSyncRemoval")
         let model = AppModel(paths: AppPaths(root: root))
         let peer = try model.peers.upsert(Peer(name: "平板", host: "100.64.1.8", port: 57_290, token: Tokens.generate()))
         return (model, peer)

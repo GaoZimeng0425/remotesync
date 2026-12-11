@@ -22,9 +22,9 @@ class PeerRemovalTest {
     private class RefusingArchive : MemoryArchive() {
         var refuseRemoval = false
 
-        override suspend fun removeAll(peerId: String) {
+        override suspend fun remove(messages: List<Message>) {
             if (refuseRemoval) throw IOException("磁盘满了")
-            super.removeAll(peerId)
+            super.remove(messages)
         }
     }
 
@@ -97,6 +97,33 @@ class PeerRemovalTest {
             assertTrue(h.messages.all.isEmpty())
             assertFalse(loose.exists())
             assertTrue(stuck.exists())
+        } finally {
+            h.cleanup()
+        }
+    }
+
+    @Test
+    fun `移除设备时发出的文件副本也删掉`() {
+        val h = Harness("甲")
+        try {
+            val peer = h.registerPeer("100.64.1.8")
+            val receivedDirectory = receive(h, peer.id, "截图.png")
+            val copy = File(File(h.paths.outgoingDirectory, "sent-copy").apply { mkdirs() }, "已经发出去.zip").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            runBlocking {
+                h.messages.append(
+                    Message(
+                        id = "sent-copy", peerId = peer.id, direction = MessageDirection.SENT, kind = MessageKind.FILE,
+                        fileName = "已经发出去.zip", filePath = copy.path, mimeType = "application/zip",
+                        fileSize = 3, createdAt = 2, state = MessageState.DELIVERED,
+                    )
+                )
+            }
+
+            assertEquals(emptyList<File>(), remove(peer, h))
+            assertTrue(h.peers.peers.value.isEmpty())
+            assertTrue(h.messages.all.isEmpty())
+            assertFalse(receivedDirectory.exists())
+            assertFalse(copy.parentFile.exists())
         } finally {
             h.cleanup()
         }

@@ -13,10 +13,18 @@ class SettingsStore(context: Context) : LocalConfigSource {
     private val context = context.applicationContext
     private val preferences = this.context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val state = MutableStateFlow(load())
+    private val screenshots = MutableStateFlow(preferences.getBoolean(KEY_SCREENSHOTS_ALLOWED, false))
+    private val enterToSendState = MutableStateFlow(preferences.getBoolean(KEY_ENTER_TO_SEND, false))
 
     override val config: LocalConfig get() = state.value
 
     val configFlow: StateFlow<LocalConfig> = state.asStateFlow()
+
+    /** 「允许已配对的设备取这台设备的截图」，默认关 */
+    val screenshotsAllowed: StateFlow<Boolean> = screenshots.asStateFlow()
+
+    /** 「回车发送」，默认关 */
+    val enterToSend: StateFlow<Boolean> = enterToSendState.asStateFlow()
 
     /** 设备名为空或端口不在 1 到 65535 之间时不保存，返回 false */
     fun update(edit: (LocalConfig) -> LocalConfig): Boolean {
@@ -34,6 +42,16 @@ class SettingsStore(context: Context) : LocalConfigSource {
     /** 旧令牌全部作废：已配对的设备必须重新配对 */
     fun regenerateToken() {
         update { it.copy(token = Tokens.generate()) }
+    }
+
+    fun setScreenshotsAllowed(allowed: Boolean) {
+        preferences.edit { putBoolean(KEY_SCREENSHOTS_ALLOWED, allowed) }
+        screenshots.value = allowed
+    }
+
+    fun setEnterToSend(allowed: Boolean) {
+        preferences.edit { putBoolean(KEY_ENTER_TO_SEND, allowed) }
+        enterToSendState.value = allowed
     }
 
     private fun load(): LocalConfig {
@@ -62,5 +80,7 @@ class SettingsStore(context: Context) : LocalConfigSource {
         private const val KEY_DEVICE_NAME = "device_name"
         private const val KEY_PORT = "port"
         private const val KEY_TOKEN = "token"
+        private const val KEY_SCREENSHOTS_ALLOWED = "screenshots_allowed"
+        private const val KEY_ENTER_TO_SEND = "enter_to_send"
     }
 }

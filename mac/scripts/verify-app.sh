@@ -68,6 +68,15 @@ notice_state() {
   state="$(PID=$APP_PID swift "$MAC/scripts/notice-state.swift" 2>/dev/null)" || state=error
   echo "${state:-error}"
 }
+# 提示条上屏比消息入库晚零点几秒，机器忙时更晚。只看一眼是在和它赛跑，等到为止
+notice_wait() { # notice_wait <期望> <最多等几秒>
+  local deadline=$((SECONDS + $2))
+  NOTICE="$(notice_state)"
+  while [[ "$NOTICE" != "$1" && "$NOTICE" != locked && "$NOTICE" != error && $SECONDS -lt $deadline ]]; do
+    /bin/sleep 0.2
+    NOTICE="$(notice_state)"
+  done
+}
 notice_check() { # notice_check <说明> <期望>
   case "$NOTICE" in
     locked) say "SKIP  屏幕锁着，跳过「$1」" ;;
@@ -75,7 +84,7 @@ notice_check() { # notice_check <说明> <期望>
     *) check "$1" "$NOTICE" "$2" ;;
   esac
 }
-NOTICE="$(notice_state)"
+notice_wait shown 5
 notice_check "收到文字后弹出提示条" "shown"
 
 FILE_ID="$(uuidgen | tr 'A-Z' 'a-z')"
@@ -87,7 +96,7 @@ check "文件上传回执" \
 if cmp -s "$DATA/Received/$FILE_ID/回归 文件.bin" "$DATA/upload.bin"; then pass "收到的文件与发出的一致"; else fail "收到的文件与发出的不一致"; fi
 check "未授权的文件上传被拒" "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Authorization: Bearer wrong-token-0123456789-abcdefghijklmnop' -H "X-RemoteSync-Meta: $META" --data-binary "@$DATA/upload.bin" $BASE/v1/files)" "401"
 check "临时目录没有残留" "$(ls -A "$DATA/Incoming" | wc -l | tr -d ' ')" "0"
-NOTICE="$(notice_state)"
+notice_wait shown 5
 notice_check "文件到达后提示条换成了这条" "shown"
 NOTICE_SHOWN_AT="$(python3 -c 'import time; print(time.time())')"
 

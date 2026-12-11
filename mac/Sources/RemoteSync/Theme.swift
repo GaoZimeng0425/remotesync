@@ -4,13 +4,19 @@ import SwiftUI
 /// 设计规范（design/SPEC.md §5）里与界面有关的取值都集中在这里
 enum Theme {
     static let bubbleRadius: CGFloat = 16
-    static let bubbleTailRadius: CGFloat = 5
-    static let bubbleSpacing: CGFloat = 4
+    static let bubbleSpacing: CGFloat = 16
+    /// 气泡和它下面那一行的距离
+    static let bubbleMetaSpacing: CGFloat = 8
+    /// 那一行里工具之间、工具和时间之间的最小距离
+    static let bubbleToolSpacing: CGFloat = 12
+    /// 那一行里图标按钮的边长，符号本身比它小
+    static let toolIconSize: CGFloat = 16
+    static let toolSymbolSize: CGFloat = 12
+    /// 图标按钮里符号到按钮边的距离
+    static let toolBearing: CGFloat = (toolIconSize - toolSymbolSize) / 2
+    /// 气泡最宽多少，窗口再宽也不把一行字拉得太长
+    static let bubbleMaxWidth: CGFloat = 560
     static let chatInsets: CGFloat = 12
-    /// 气泡旁边留给悬停按钮的宽度
-    static let bubbleSideSpace: CGFloat = 48
-    /// 气泡与它旁边悬停按钮之间的距离
-    static let bubbleActionGap: CGFloat = 6
     static let daySeparatorSpacing: CGFloat = 16
     /// 输入栏玻璃离窗口左右边与底边的距离
     static let composerInset: CGFloat = 12
@@ -27,7 +33,7 @@ enum Theme {
     static let fileIconSize: CGFloat = 44
     static let thumbnailRadius: CGFloat = 8
 
-    static let bubblePadding = EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10)
+    static let bubblePadding = EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
 
     static var sentFill: Color { .accentColor }
     static var receivedFill: Color { .primary.opacity(0.08) }
@@ -37,16 +43,6 @@ enum Theme {
         guard let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return .white }
         let luminance = 0.2126 * accent.redComponent + 0.7152 * accent.greenComponent + 0.0722 * accent.blueComponent
         return luminance > 0.6 ? .black.opacity(0.85) : .white
-    }
-
-    /// 发出的气泡靠右，靠右的两角收小；收到的相反
-    static func bubbleShape(sent: Bool) -> UnevenRoundedRectangle {
-        let r = bubbleRadius
-        let t = bubbleTailRadius
-        if sent {
-            return UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, bottomTrailingRadius: t, topTrailingRadius: t)
-        }
-        return UnevenRoundedRectangle(topLeadingRadius: t, bottomLeadingRadius: t, bottomTrailingRadius: r, topTrailingRadius: r)
     }
 
     static func peerSymbol(_ platform: String?) -> String {
@@ -94,16 +90,14 @@ extension View {
         }
     }
 
-    /// 发送键是圆形的玻璃，能发时染强调色。系统的玻璃按钮样式只跟着外框做圆角方块，做不成圆的
-    @ViewBuilder func sendKeyGlass(active: Bool) -> some View {
-        if #available(macOS 26.0, *) {
-            if active {
-                glassEffect(.regular.interactive(), in: Circle())
-            } else {
-                glassEffect(.regular, in: Circle())
-            }
-        } else if active {
+    /// 发送键的底：能发时是一圈强调色；不能发时 macOS 26 起是圆形玻璃，旧系统是淡色圆底。
+    /// 能发时不罩玻璃：染色的玻璃离屏渲染时会把整张图涂黑，普通玻璃又会把强调色冲淡。
+    /// 系统的玻璃按钮样式只跟着外框做圆角方块，也做不成圆的
+    @ViewBuilder func sendKeyBackground(active: Bool) -> some View {
+        if active {
             background(.tint, in: Circle())
+        } else if #available(macOS 26.0, *) {
+            glassEffect(.regular, in: Circle())
         } else {
             background(.primary.opacity(0.08), in: Circle())
         }

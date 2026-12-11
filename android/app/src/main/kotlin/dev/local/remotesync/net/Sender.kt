@@ -8,12 +8,16 @@ import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageArchive
 import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageKind
+import dev.local.remotesync.data.MessageRemoval
 import dev.local.remotesync.data.MessageState
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.PeerStore
 import dev.local.remotesync.data.SendFailure
+import dev.local.remotesync.data.TailscaleLink
 import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.Time
+import dev.local.remotesync.data.TransferSample
+import dev.local.remotesync.data.TransferTracker
 import dev.local.remotesync.data.newId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +31,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
 sealed class SenderError(message: String) : Exception(message) {
@@ -44,13 +50,18 @@ class Sender(
     private val messages: MessageArchive,
     private val paths: AppPaths,
     private val scope: CoroutineScope,
+    /** 这台设备连没连着 Tailscale。发送失败时靠它分清是本机没连上还是对方的事；单测里换成定死的 */
+    private val onTailscale: () -> Boolean? = { TailscaleLink.addresses().isNotEmpty() },
 ) {
-    private val _progress = MutableStateFlow<Map<String, Float>>(emptyMap())
-    val progress: StateFlow<Map<String, Float>> = _progress.asStateFlow()
+    private val _progress = MutableStateFlow<Map<String, TransferSample>>(emptyMap())
+    val progress: StateFlow<Map<String, TransferSample>> = _progress.asStateFlow()
 
     /** 同一个对端复用客户端，连接可以接着用 */
     private val clients = Mutex()
     private val clientCache = HashMap<String, PeerClient>()
+
+    /** 还在路上的文件上传的把手，取消发送按消息 ID 找到它停掉。deliver 查得到对端就先登记，取消才不会赶在登记以前扑空 */
+    private val uploads = ConcurrentHashMap<String, Upload>()
 
     /** 清理和拷贝共用 outgoing 目录，互相要隔离 */
     private val outgoingLock = Mutex()
@@ -85,6 +96,8 @@ class Sender(
             try {
                 directory.mkdirs()
                 local.copyTo(stored, overwrite = true)
+                // copyTo 只拷内容不拷修改时间，暂存文件带的原时间要在这里续上，deliver 拼头才读得到
+                if (local.lastModified() > 0) stored.setLastModified(local.lastModified())
                 local.delete()
             } catch (broken: IOException) {
                 directory.deleteRecursively()
@@ -155,8 +168,12 @@ class Sender(
             messages.update(message.copy(state = MessageState.FAILED, error = "对端已被移除"))
             return
         }
-        messages.update(message.copy(state = MessageState.SENDING, error = null))
+        val upload = Upload()
+        if (message.kind == MessageKind.FILE) uploads[message.id] = upload
         try {
+            // 发送的协程入队时就启动了，消息被取消发送以后记录已经没了，不能照旧发出去
+            if (messages.find(message.id, MessageDirection.SENT) == null) return
+            messages.update(message.copy(state = MessageState.SENDING, error = null))
             val client = client(peer)
             when (message.kind) {
                 MessageKind.TEXT ->
@@ -173,8 +190,9 @@ class Sender(
                         mimeType = message.mimeType ?: "application/octet-stream",
                         fileSize = message.fileSize ?: file.length(),
                         createdAt = message.createdAt,
+                        modifiedAt = file.lastModified(),
                     )
-                    client.sendFile(meta, file, throttle(message.id))
+                    client.sendFile(meta, file, throttle(message.id), onConnect = upload::attach, cancelled = { upload.cancelled })
                 }
             }
             messages.update(message.copy(state = MessageState.DELIVERED))
@@ -182,9 +200,40 @@ class Sender(
             // 取消时留在发送中，下次启动会重投
             throw cancelled
         } catch (broken: Exception) {
-            messages.update(message.copy(state = MessageState.FAILED, error = FailureText.describe(broken)))
+            // 记录随取消发送删掉以后，迟到的失败不落地，重投也不会有
+            if (messages.find(message.id, MessageDirection.SENT) == null) return
+            messages.update(message.copy(state = MessageState.FAILED, error = FailureText.describe(broken, peer.host, onTailscale())))
         } finally {
             _progress.update { it - message.id }
+            uploads.remove(message.id, upload)
+        }
+    }
+
+    /** 取消还在路上的一个文件（SPEC §4.3）。先删记录再停上传，迟到的失败落地时消息已经不在了 */
+    suspend fun cancelSend(message: Message) {
+        // 调用方手里那份是菜单弹出来时的样子，以库里的为准
+        val current = messages.find(message.id, MessageDirection.SENT) ?: return
+        if (current.kind != MessageKind.FILE || !current.isOnTheWay) return
+        MessageRemoval.remove(listOf(current), messages)
+        uploads[message.id]?.cancel()
+    }
+
+    /** 一次上传的把手。取消可能赶在连接建起来以前，先记下，写循环每块问一次才停得下来：连接没连上时 disconnect() 不起作用 */
+    private class Upload {
+        @Volatile
+        var cancelled = false
+            private set
+
+        @Volatile
+        private var connection: HttpURLConnection? = null
+
+        fun attach(connection: HttpURLConnection) {
+            this.connection = connection
+        }
+
+        fun cancel() {
+            cancelled = true
+            connection?.disconnect()
         }
     }
 
@@ -192,13 +241,12 @@ class Sender(
         clientCache[peer.id]?.takeIf { it.peer == peer } ?: PeerClient(peer).also { clientCache[peer.id] = it }
     }
 
-    /** 进度回调一秒来几十次，变化不到 1% 不值得惊动界面 */
-    private fun throttle(id: String): (Float) -> Unit {
-        var last = 0f
-        return { fraction ->
-            if (fraction - last >= 0.01f || fraction >= 1f) {
-                last = fraction
-                _progress.update { it + (id to fraction) }
+    /** 回调是发送的协程顺序调的，不需要加锁。起点用单调时钟，对时不会把时间拨回去 */
+    private fun throttle(id: String): (sent: Long, total: Long) -> Unit {
+        val tracker = TransferTracker(System.nanoTime() / 1_000_000)
+        return { sent, total ->
+            tracker.feed(sent, total, System.nanoTime() / 1_000_000)?.let { sample ->
+                _progress.update { it + (id to sample) }
             }
         }
     }

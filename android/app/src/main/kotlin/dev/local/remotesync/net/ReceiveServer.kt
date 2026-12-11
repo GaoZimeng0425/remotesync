@@ -136,7 +136,7 @@ class ReceiveServer(
         var temporary: File? = null
         val response = try {
             val request: Request? = if (isUpload || isSmallBody) {
-                when (val result = if (isUpload) saveUpload(body) else readSmall(body)) {
+                when (val result = if (isUpload) saveUpload(body, probe.headers["content-length"]?.toLongOrNull()) else readSmall(body)) {
                     is BodyResult.Upload -> {
                         temporary = result.file
                         Request(method, path, probe.headers, upload = result.file, remoteAddress = probe.remoteAddress)
@@ -180,18 +180,24 @@ class ReceiveServer(
         data object Broken : BodyResult
     }
 
-    private suspend fun saveUpload(body: ByteReadChannel): BodyResult {
+    private suspend fun saveUpload(body: ByteReadChannel, expectedLength: Long?): BodyResult {
         val temporary = File(paths.incomingDirectory, "${newId()}.part")
         var keep = false
+        var received = 0L
         try {
             temporary.outputStream().buffered(CHUNK).use { output ->
-                when (consume(body, maxFileBytes) { chunk -> output.write(chunk.readByteArray()) }) {
+                when (consume(body, maxFileBytes) { chunk ->
+                        received += chunk.size
+                        output.write(chunk.readByteArray())
+                    }) {
                     Outcome.COMPLETE -> Unit
                     Outcome.TOO_LARGE -> return BodyResult.TooLarge
                     Outcome.STALLED -> return BodyResult.Stalled
                     Outcome.BROKEN -> return BodyResult.Broken
                 }
             }
+            // 对方中途挂断时 Ktor 给的是干净的收尾，要自己数一遍才不会把半截文件当完整的收下（SPEC §3.4）
+            if (expectedLength != null && received != expectedLength) return BodyResult.Broken
             keep = true
             return BodyResult.Upload(temporary)
         } catch (unwritable: IOException) {

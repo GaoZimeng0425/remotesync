@@ -291,6 +291,47 @@ class RouterTest {
     }
 
     @Test
+    fun receivedFileKeepsTheSenderModifiedTime() = runBlocking {
+        h.registerPeer("100.64.1.1")
+        val id = newId().lowercase()
+        val meta = FileMeta(id, "file", "照片.jpg", "image/jpeg", 5, 5, modifiedAt = 1577934245000)
+        val temporary = File(h.paths.incomingDirectory, "upload.part")
+        temporary.writeText("hello")
+        val response = Router.handle(
+            Request(
+                "POST", Router.filesPath,
+                mapOf("authorization" to "Bearer ${h.config.config.token}", "x-remotesync-meta" to meta.headerValue),
+                upload = temporary, remoteAddress = "100.64.1.1",
+            ),
+            h.receiver,
+        )
+        assertEquals(200, response.status)
+        val stored = h.messages.received(id)!!
+        assertEquals(1577934245000L, File(stored.filePath!!).lastModified())
+    }
+
+    @Test
+    fun receivedFileWithoutModifiedTimeKeepsNow() = runBlocking {
+        h.registerPeer("100.64.1.1")
+        val id = newId().lowercase()
+        val meta = FileMeta(id, "file", "照片.jpg", "image/jpeg", 5, 5)
+        val temporary = File(h.paths.incomingDirectory, "upload.part")
+        temporary.writeText("hello")
+        val response = Router.handle(
+            Request(
+                "POST", Router.filesPath,
+                mapOf("authorization" to "Bearer ${h.config.config.token}", "x-remotesync-meta" to meta.headerValue),
+                upload = temporary, remoteAddress = "100.64.1.1",
+            ),
+            h.receiver,
+        )
+        assertEquals(200, response.status)
+        val stored = h.messages.received(id)!!
+        val age = System.currentTimeMillis() - File(stored.filePath!!).lastModified()
+        assertTrue("修改时间离现在 $age 毫秒，应当是刚收完", age in 0..60_000)
+    }
+
+    @Test
     fun fileWithoutBodyIsRejected() = runBlocking {
         h.registerPeer("100.64.1.1")
         val response = Router.handle(request("POST", Router.filesPath, token = h.config.config.token), h.receiver)

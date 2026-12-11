@@ -46,7 +46,7 @@ class PeerStore(val file: File) {
             // 两边知道的 IP 都留下，之后换一种地址配对也还认得
             val known = previous.addresses.toMutableSet().also { it.addAll(peer.addresses) }
             if (NetPolicy.isIPAddress(previous.host)) known += NetPolicy.canonicalAddress(previous.host)
-            peer.copy(id = previous.id, createdAt = previous.createdAt, addresses = known.sorted())
+            peer.copy(id = previous.id, createdAt = previous.createdAt, addresses = known.sorted(), alias = previous.alias)
         }
         val next = state.value.toMutableList()
         if (index < 0) next += stored else next[index] = stored
@@ -60,6 +60,16 @@ class PeerStore(val file: File) {
         if (index < 0) return@synchronized
         val next = state.value.toMutableList()
         next[index] = peer
+        persist(next)
+        state.value = next
+    }
+
+    /** 改本机的别名，null 是清掉。别名不上线，只在 peers.json 里 */
+    fun rename(id: String, alias: String?): Unit = synchronized(lock) {
+        val index = state.value.indexOfFirst { it.id == id }
+        if (index < 0) return@synchronized
+        val next = state.value.toMutableList()
+        next[index] = next[index].copy(alias = alias)
         persist(next)
         state.value = next
     }

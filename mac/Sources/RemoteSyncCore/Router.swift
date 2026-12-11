@@ -6,6 +6,16 @@ public enum Router {
     public static let pairPath = "/v1/pair"
     public static let messagesPath = "/v1/messages"
     public static let filesPath = "/v1/files"
+    public static let screenshotsPath = "/v1/screenshots"
+
+    /// Mac 不提供这三个端点，路由不加分支，照未知路径回 404
+    public static func screenshotThumbnailPath(id: String) -> String {
+        "\(screenshotsPath)/\(id)/thumbnail"
+    }
+
+    public static func screenshotFetchPath(id: String) -> String {
+        "\(screenshotsPath)/\(id)/fetch"
+    }
 
     public static func handle(
         _ request: HTTPRequest,

@@ -52,9 +52,11 @@ struct ContentView: View {
             ),
             titleVisibility: .visible
         ) {
-            Button("移除「\(model.peerPendingRemoval?.name ?? "")」及聊天记录", role: .destructive) {
+            Button("移除「\(model.peerPendingRemoval?.displayName ?? "")」及聊天记录", role: .destructive) {
                 if let peer = model.peerPendingRemoval {
-                    model.removalNotice = model.removePeer(peer)
+                    if let text = model.removePeer(peer) {
+                        model.actionNotice = ActionNotice(title: "移除设备", text: text)
+                    }
                 }
                 model.peerPendingRemoval = nil
             }
@@ -64,16 +66,38 @@ struct ContentView: View {
         } message: {
             Text("会话记录和收到的文件都会删掉，对方那边的记录不受影响。对方仍持有这台 Mac 的访问令牌，要彻底拒绝它，请在设置里重新生成令牌。")
         }
-        .alert(
-            "移除设备",
+        .confirmationDialog(
+            "清空与「\(model.peerPendingClear?.displayName ?? "")」的会话？",
             isPresented: Binding(
-                get: { model.removalNotice != nil },
-                set: { if !$0 { model.removalNotice = nil } }
+                get: { model.peerPendingClear != nil },
+                set: { if !$0 { model.peerPendingClear = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("清空", role: .destructive) {
+                if let peer = model.peerPendingClear {
+                    if let text = model.clearConversation(peerID: peer.id) {
+                        model.actionNotice = ActionNotice(title: "清空会话", text: text)
+                    }
+                }
+                model.peerPendingClear = nil
+            }
+            Button("取消", role: .cancel) {
+                model.peerPendingClear = nil
+            }
+        } message: {
+            Text("本机上这个会话的消息和收到的文件会删除，正在发送的消息会留下。对方那边的记录不受影响。")
+        }
+        .alert(
+            model.actionNotice?.title ?? "",
+            isPresented: Binding(
+                get: { model.actionNotice != nil },
+                set: { if !$0 { model.actionNotice = nil } }
             )
         ) {
-            Button("好") { model.removalNotice = nil }
+            Button("好") { model.actionNotice = nil }
         } message: {
-            Text(model.removalNotice ?? "")
+            Text(model.actionNotice?.text ?? "")
         }
         .background {
             // 零尺寸，不挡任何点击
@@ -144,9 +168,21 @@ struct SidebarView: View {
         @Bindable var model = model
         List(selection: $model.selectedPeerID) {
             ForEach(model.peers.peers) { peer in
-                SidebarRow(peer: peer, preview: model.messages.lastMessage(for: peer.id))
+                SidebarRow(peer: peer, preview: model.messages.lastMessage(for: peer.id), presence: model.presence(for: peer))
                     .tag(peer.id)
                     .contextMenu {
+                        Button("改名…") {
+                            model.renameDraft = peer.displayName
+                            model.peerPendingRename = peer
+                        }
+                        Button("诊断连接…") {
+                            model.peerPendingDiagnosis = peer
+                        }
+                        if !model.messages.messages(for: peer.id).isEmpty {
+                            Button("清空会话…", role: .destructive) {
+                                model.peerPendingClear = peer
+                            }
+                        }
                         Button("移除…", role: .destructive) {
                             model.peerPendingRemoval = peer
                         }
@@ -154,6 +190,29 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .sheet(item: $model.peerPendingDiagnosis) { peer in
+            DiagnosisSheet(peer: peer)
+        }
+        .alert(
+            "给「\(model.peerPendingRename?.displayName ?? "")」起个名字",
+            isPresented: Binding(
+                get: { model.peerPendingRename != nil },
+                set: { if !$0 { model.peerPendingRename = nil } }
+            )
+        ) {
+            TextField("名字", text: $model.renameDraft)
+            Button("好") {
+                if let peer = model.peerPendingRename {
+                    if let text = model.renamePeer(peer, to: model.renameDraft) {
+                        model.actionNotice = ActionNotice(title: "改名", text: text)
+                    }
+                }
+                model.peerPendingRename = nil
+            }
+            Button("取消", role: .cancel) {
+                model.peerPendingRename = nil
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ServerStatusView()
                 .padding(.horizontal, Theme.sidebarStatusInset)
@@ -165,6 +224,10 @@ struct SidebarView: View {
 struct SidebarRow: View {
     let peer: Peer
     let preview: Message?
+    let presence: PeerPresence
+
+    /// Theme 里没有这么小的尺寸，状态点的边长写在这里
+    private static let statusDotSize: CGFloat = 6
 
     var body: some View {
         HStack(spacing: 8) {
@@ -172,12 +235,19 @@ struct SidebarRow: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
-                Text(peer.name)
+                Text(peer.displayName)
                     .lineLimit(1)
                 Text(preview.map(Self.previewText) ?? peer.addressText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            }
+            Spacer()
+            if let online = presence.isOnline {
+                Circle()
+                    .fill(online ? Color.green : Color.secondary)
+                    .frame(width: Self.statusDotSize, height: Self.statusDotSize)
+                    .help(presence.description)
             }
         }
         .frame(height: Theme.sidebarRowHeight)

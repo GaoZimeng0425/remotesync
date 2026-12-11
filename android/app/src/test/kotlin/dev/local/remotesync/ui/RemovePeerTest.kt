@@ -62,10 +62,12 @@ class RemovePeerTest {
     private fun addDevice(graph: Graph): Peer =
         graph.peers.upsert(Peer("remove-peer", "平板", "100.64.1.8", 57290, "remove-token-0123456789-abcdefghij"))
 
-    /** 长按设备行、点「移除」 */
+    /** 长按设备行、点「移除设备」，再点确认框里的「移除」 */
     private fun confirmRemoval() {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("平板").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("平板").performTouchInput { longClick() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("移除设备").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("移除设备").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("移除「平板」？").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("移除").performClick()
     }

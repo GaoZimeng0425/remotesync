@@ -11,6 +11,7 @@ import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.PairResponse
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.ErrorResponse
+import dev.local.remotesync.data.Receipt
 import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
@@ -32,6 +33,9 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.Base64
 import java.util.Collections
 
 /** 真实的 Ktor 服务端加真实的 HttpURLConnection 客户端，在回环上走全链路。与 Mac 端 IntegrationTests.swift 对应 */
@@ -43,7 +47,31 @@ class EndToEndTest {
         scope.cancel()
     }
 
-    private fun senderOf(h: Harness) = Sender(h.peers, h.messages, h.paths, scope)
+    /** 这台机器连没连 Tailscale 各处不一样，用例里定死，说法才不随机器变 */
+    private fun senderOf(h: Harness, onTailscale: () -> Boolean? = { true }) = Sender(h.peers, h.messages, h.paths, scope, onTailscale)
+
+    /** 本机没连 Tailscale 时失败原因要说本机，免得人跑去折腾对方 */
+    @Test
+    fun failureSaysSoWhenThisDeviceIsNotOnTailscale() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val port = host.startServer().port!!
+            // 乙报的端口上没人听
+            val pairing = async { PeerClient.pair("127.0.0.1", port, LocalConfig("乙", 1, Tokens.generate())) }
+            waitUntil { host.pairing.pending.value != null }
+            host.pairing.resolve(true)
+            pairing.await()
+            val peerB = host.peers.peers.value.first()
+
+            senderOf(host) { false }.sendText("回信", peerB.id)
+            val reply = host.messages.all.first { it.direction == MessageDirection.SENT }
+            waitUntil { settled(host.messages, reply.id) }
+            assertEquals("这台设备没有连上 Tailscale。请先打开 Tailscale 再重试", host.messages.sent(reply.id)!!.error)
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
 
     @Test
     fun pairingThenTextThenFileOverLoopback() = runBlocking {
@@ -71,16 +99,17 @@ class EndToEndTest {
             val fileURL = File(host.root, "年度 报告.pdf")
             val bytes = ByteArray(300_000) { (it * 31 and 0xff).toByte() }
             fileURL.writeBytes(bytes)
-            val progress = Collections.synchronizedList(ArrayList<Float>())
+            val progress = Collections.synchronizedList(ArrayList<Long>())
             val meta = FileMeta(newId(), "file", "年度 报告.pdf", "application/pdf", bytes.size.toLong(), 1)
-            clientB.sendFile(meta, fileURL) { progress.add(it) }
+            clientB.sendFile(meta, fileURL, progress = { sent, _ -> progress.add(sent) })
             val received = host.messages.received(meta.id)!!
             assertEquals(MessageDirection.RECEIVED, received.direction)
             assertEquals(bytes.size.toLong(), received.fileSize)
             assertEquals("application/pdf", received.mimeType)
             assertTrue(bytes.contentEquals(File(received.filePath!!).readBytes()))
-            assertEquals(1f, progress.last())
-            assertEquals(progress.sorted(), progress.toList())
+            val samples = progress.toList()
+            assertEquals(bytes.size.toLong(), samples.last())
+            assertTrue(samples.zipWithNext().all { (previous, current) -> previous <= current })
 
             // 甲 → 乙：甲按配对时记下的地址回信，乙没有在听，失败原因要能看懂
             val peerB = host.peers.peers.value.first()
@@ -236,6 +265,53 @@ class EndToEndTest {
         } finally {
             host.stop()
             host.cleanup()
+            sideB.cleanup()
+        }
+    }
+
+    /** 请求头里带的是文件的原修改时间。假对端把头抓下来验，正文回一个能用的 Receipt 让发送走完 */
+    @Test
+    fun sendingAFileCarriesItsModifiedTimeInTheHeader() = runBlocking {
+        val sideB = Harness("乙")
+        // 接收缓冲放大一点，头和小文件一次写得出去
+        val peerServer = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).apply {
+            soTimeout = 10_000
+            receiveBufferSize = 1 shl 20
+        }
+        try {
+            val peer = sideB.peers.upsert(Peer(newId(), "抓头的对端", "127.0.0.1", peerServer.localPort, Tokens.generate()))
+            val picked = File(sideB.root, "pending/${newId()}").apply {
+                parentFile.mkdirs()
+                writeBytes(byteArrayOf(1, 2, 3))
+            }
+            assertTrue("这套文件系统不支持 setLastModified，用例量不了", picked.setLastModified(1577934245000))
+            val message = senderOf(sideB).sendFile(picked, "旧照片.jpg", "image/jpeg", peer.id)
+
+            peerServer.accept().use { connection ->
+                connection.soTimeout = 10_000
+                val head = StringBuilder()
+                val input = connection.getInputStream()
+                while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+                val meta = Wire.decode<FileMeta>(
+                    Base64.getDecoder().decode(Regex("(?i)x-remotesync-meta: *([^\r\n]+)").find(head.toString())!!.groupValues[1].trim()),
+                )
+                assertEquals(1577934245000L, meta.modifiedAt)
+
+                val receipt = Wire.encode(Receipt(message.id, 1))
+                val output = connection.getOutputStream()
+                output.write(
+                    ("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${receipt.size}\r\n\r\n")
+                        .toByteArray(Charsets.US_ASCII),
+                )
+                output.write(receipt)
+                output.flush()
+            }
+            waitUntil { settled(sideB.messages, message.id) }
+            assertEquals(MessageState.DELIVERED, sideB.messages.sent(message.id)!!.state)
+            // 发送的副本带着原时间，失败重发时头里还是它
+            assertEquals(1577934245000L, File(requireNotNull(sideB.messages.sent(message.id)).filePath!!).lastModified())
+        } finally {
+            peerServer.close()
             sideB.cleanup()
         }
     }

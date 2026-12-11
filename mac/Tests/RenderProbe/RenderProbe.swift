@@ -24,8 +24,11 @@ struct RenderProbe {
         let minute: Int64 = 60_000
         let now = Time.nowMilliseconds()
         let sending = Message(peerID: pad.id, direction: .sent, kind: .file, fileName: "产品需求文档.pdf", mimeType: "application/pdf", fileSize: 2_483_712, createdAt: now - 20 * minute, state: .sending)
-        model.sender.progress.set(0.42, for: sending.id)
+        model.sender.progress.update(TransferProgress.Entry(fraction: 0.42, bytesPerSecond: 2_400_000, remainingSeconds: 80), for: sending.id)
         let long = "这是一段比较长的文字，用来看气泡最多能撑到多宽、折行之后行高和内边距是什么样子。第二行继续写一些内容，让它至少折到三行。第三行。"
+        // 文件要真的在，发完的文件气泡下面才有「打开」和「在访达中显示」
+        let pdf = scratch.appending(path: "产品需求文档.pdf")
+        try Data(repeating: 0, count: 16).write(to: pdf)
         for message in [
             Message(peerID: pad.id, direction: .received, kind: .text, text: "在吗？帮我把刚才那个 PDF 发我一下", createdAt: now - 55 * minute),
             Message(peerID: pad.id, direction: .sent, kind: .text, text: "在，稍等", createdAt: now - 54 * minute, state: .delivered),
@@ -38,7 +41,7 @@ struct RenderProbe {
             Message(peerID: pad.id, direction: .sent, kind: .text, text: long, createdAt: now - 30 * minute, state: .delivered),
             Message(peerID: pad.id, direction: .sent, kind: .text, text: "这条发不出去", createdAt: now - 25 * minute, state: .failed(message: "对方没有回应")),
             Message(peerID: pad.id, direction: .received, kind: .file, fileName: "截图 2026-12-05 09.41.07.png", mimeType: "image/png", fileSize: 348_212, createdAt: now - 5 * minute),
-            Message(peerID: pad.id, direction: .sent, kind: .file, fileName: "产品需求文档.pdf", mimeType: "application/pdf", fileSize: 2_483_712, createdAt: now - 3 * minute, state: .delivered),
+            Message(peerID: pad.id, direction: .sent, kind: .file, fileName: "产品需求文档.pdf", fileURL: pdf, mimeType: "application/pdf", fileSize: 2_483_712, createdAt: now - 3 * minute, state: .delivered),
             sending,
             Message(peerID: pad.id, direction: .received, kind: .text, text: "收到了，谢谢", createdAt: now - minute),
         ] {

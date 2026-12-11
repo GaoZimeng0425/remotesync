@@ -24,7 +24,8 @@ interface MessageArchive {
 
     suspend fun inState(state: MessageState): List<Message>
 
-    suspend fun removeAll(peerId: String)
+    /** 删掉列表里的这几条，按 id 加方向删，已经不在的跳过。要么都删掉，要么都留着 */
+    suspend fun remove(messages: List<Message>)
 
     fun watch(peerId: String): Flow<List<Message>>
 }

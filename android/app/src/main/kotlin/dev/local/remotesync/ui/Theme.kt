@@ -193,8 +193,13 @@ object Metrics {
     val bubblePadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
     val bubbleShape = RoundedCornerShape(20.dp)
     val fileBubbleMaxWidth = 360.dp
+    /** 发送中状态文字那一格的最小宽度：速度一跳文字长短就变，格子不跟着变，气泡才不抖 */
+    val transferLineMinWidth = 200.dp
     val thumbnailSize = 44.dp
     val thumbnailShape = RoundedCornerShape(8.dp)
+    /** 待发送附件那一格最前面的图标。图片解得出来时换成同样大的缩略图，这一格的高矮才不变 */
+    val attachmentIconSize = 16.dp
+    val attachmentThumbShape = RoundedCornerShape(4.dp)
 
     val avatarSize: Dp = 36.dp
     val avatarShape = RoundedCornerShape(12.dp)
@@ -207,6 +212,12 @@ object Metrics {
     val secondaryButtonHeight: Dp = 44.dp
     val fieldShape = RoundedCornerShape(16.dp)
     val dialogShape = RoundedCornerShape(20.dp)
+
+    /** 操作清单里的每一行 */
+    val actionRowShape = RoundedCornerShape(12.dp)
+    val actionRowInner = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+    val actionIconSize: Dp = 20.dp
+    val actionLabelGap: Dp = 14.dp
 
     /** 输入容器：附件、输入框、发送键嵌在同一个胶囊里 */
     val composerShape = RoundedCornerShape(24.dp)

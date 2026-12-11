@@ -29,13 +29,19 @@ public struct AppPaths: Sendable, Hashable {
     public var receivedDirectory: URL { root.appending(path: "Received", directoryHint: .isDirectory) }
     /// 文件上传过程中写一半的地方；上传完成会被挪进 receivedDirectory
     public var incomingDirectory: URL { root.appending(path: "Incoming", directoryHint: .isDirectory) }
+    /// 粘贴进来的位图落在这里。它们只是剪贴板的副本，没发出去的不必留过这次运行
+    public var pastedDirectory: URL { root.appending(path: "Pasted", directoryHint: .isDirectory) }
 
     public func prepare() throws {
-        for directory in [root, receivedDirectory, incomingDirectory] {
+        for directory in [root, receivedDirectory, incomingDirectory, pastedDirectory] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        let leftovers = (try? FileManager.default.contentsOfDirectory(at: incomingDirectory, includingPropertiesForKeys: nil)) ?? []
-        for url in leftovers where url.pathExtension == "part" {
+        let incoming = (try? FileManager.default.contentsOfDirectory(at: incomingDirectory, includingPropertiesForKeys: nil)) ?? []
+        for url in incoming where url.pathExtension == "part" {
+            try? FileManager.default.removeItem(at: url)
+        }
+        let pasted = (try? FileManager.default.contentsOfDirectory(at: pastedDirectory, includingPropertiesForKeys: nil)) ?? []
+        for url in pasted {
             try? FileManager.default.removeItem(at: url)
         }
     }
@@ -146,6 +152,8 @@ public final class PeerStore {
             var merged = peer
             merged.id = previous.id
             merged.createdAt = previous.createdAt
+            // 别名只在本机，重新配对不改它
+            merged.alias = previous.alias
             // 两边知道的 IP 都留下，之后换一种地址配对也还认得
             var known = Set((previous.addresses ?? []) + (peer.addresses ?? []))
             if NetPolicy.isIPAddress(previous.host) { known.insert(NetPolicy.canonicalAddress(previous.host)) }
@@ -163,6 +171,15 @@ public final class PeerStore {
         guard let index = peers.firstIndex(where: { $0.id == peer.id }) else { return }
         peers[index] = peer
         try persist()
+    }
+
+    /// 本机给设备起别名：nil 是清掉。对端不存在时不动；先写盘再改内存，写不下来时内存不变
+    public func rename(id: UUID, alias: String?) throws {
+        guard let index = peers.firstIndex(where: { $0.id == id }) else { return }
+        var updated = peers
+        updated[index].alias = alias
+        try JSONFile.write(updated, to: fileURL)
+        peers = updated
     }
 
     /// 先写盘再改内存：写不下来时对端还留在列表里，移除设备的后半段靠它停在原地
@@ -236,14 +253,9 @@ public final class MessageStore {
         try persist()
     }
 
-    public func remove(id: UUID) throws {
-        messages.removeAll { $0.id == id }
-        try persist()
-    }
-
-    /// 先写盘再改内存：写不下来时会话原样留着，移除设备走到一半能停在原地
-    public func removeAll(peerID: UUID) throws {
-        let remaining = messages.filter { $0.peerID != peerID }
+    /// 先写盘再改内存：写不下来时消息原样留着，删到一半能停在原地。移除设备清掉整个会话也走这里
+    public func remove(ids: Set<UUID>) throws {
+        let remaining = messages.filter { !ids.contains($0.id) }
         try JSONFile.write(remaining, to: fileURL)
         messages = remaining
     }
@@ -268,19 +280,32 @@ public extension Message {
 
 @MainActor @Observable
 public final class TransferProgress {
-    public private(set) var fractions: [UUID: Double] = [:]
+    /// 不标 nonisolated 会跟着外面的类隔离到主线程，后台的 TransferTracker 就构造不了它
+    nonisolated public struct Entry: Sendable, Equatable {
+        public let fraction: Double
+        public let bytesPerSecond: Double?
+        public let remainingSeconds: TimeInterval?
+
+        public init(fraction: Double, bytesPerSecond: Double?, remainingSeconds: TimeInterval?) {
+            self.fraction = min(max(fraction, 0), 1)
+            self.bytesPerSecond = bytesPerSecond
+            self.remainingSeconds = remainingSeconds
+        }
+    }
+
+    public private(set) var entries: [UUID: Entry] = [:]
 
     public init() {}
 
-    public func set(_ fraction: Double, for id: UUID) {
-        fractions[id] = min(max(fraction, 0), 1)
+    public func update(_ entry: Entry, for id: UUID) {
+        entries[id] = entry
     }
 
     public func clear(_ id: UUID) {
-        fractions[id] = nil
+        entries[id] = nil
     }
 
-    public func fraction(for id: UUID) -> Double? {
-        fractions[id]
+    public func entry(for id: UUID) -> Entry? {
+        entries[id]
     }
 }

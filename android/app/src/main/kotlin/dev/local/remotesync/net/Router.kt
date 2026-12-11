@@ -5,6 +5,8 @@ import dev.local.remotesync.data.Ids
 import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.ProtocolError
+import dev.local.remotesync.data.ScreenshotIds
+import dev.local.remotesync.data.ScreenshotPage
 import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.Wire
 import kotlinx.serialization.SerializationException
@@ -17,10 +19,13 @@ object Router {
     const val pairPath = "/v1/pair"
     const val messagesPath = "/v1/messages"
     const val filesPath = "/v1/files"
+    const val screenshotsPath = "/v1/screenshots"
 
     suspend fun handle(request: Request, receiver: Receiver, textLimit: Int = Router.textLimit): Response {
         val remote = request.remoteAddress?.takeIf(NetPolicy::isAllowed)
             ?: return Response.error(ProtocolError.ForbiddenNetwork)
+        val thumbnailId = if (request.method == "GET") screenshotId(request.path, "/thumbnail") else null
+        val fetchId = if (request.method == "POST") screenshotId(request.path, "/fetch") else null
         return try {
             when {
                 request.method == "GET" && request.path == infoPath -> {
@@ -45,6 +50,22 @@ object Router {
                     Response.json(Wire.encode(receiver.receiveFile(meta, temporary, remote)))
                 }
 
+                request.method == "GET" && request.path == screenshotsPath -> {
+                    authorize(request, receiver)
+                    Response.json(Wire.encode(ScreenshotPage(receiver.recentScreenshots(remote))))
+                }
+
+                thumbnailId != null && ScreenshotIds.isValid(thumbnailId) -> {
+                    authorize(request, receiver)
+                    val bytes = receiver.screenshotThumbnail(thumbnailId, remote) ?: throw ProtocolError.NotFound
+                    Response(200, mapOf("content-type" to "image/jpeg", "content-length" to bytes.size.toString()), bytes)
+                }
+
+                fetchId != null && ScreenshotIds.isValid(fetchId) -> {
+                    authorize(request, receiver)
+                    Response.json(Wire.encode(receiver.fetchScreenshot(fetchId, remote)))
+                }
+
                 else -> throw ProtocolError.NotFound
             }
         } catch (cancelled: CancellationException) {
@@ -56,6 +77,13 @@ object Router {
         } catch (failure: Exception) {
             Response.error(ProtocolError.InternalError("处理请求时出错"))
         }
+    }
+
+    /** `/v1/screenshots/{id}/thumbnail` 这类路径中间的那一段。形状不对返回 null，走到 else；合不合法由调用处的 isValid 判 */
+    private fun screenshotId(path: String, action: String): String? {
+        val prefix = "$screenshotsPath/"
+        if (!path.startsWith(prefix) || !path.endsWith(action)) return null
+        return path.removePrefix(prefix).removeSuffix(action)
     }
 
     private fun authorize(request: Request, receiver: Receiver) {

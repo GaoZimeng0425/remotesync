@@ -27,11 +27,27 @@ if [ "$IDENTITY" != "-" ]; then
   rm -f "$probe"
 fi
 
+# SwiftPM 默认的构建系统把可执行文件分两步出：先编成 .o，再单独链接一次。
+# 只链接的那一步拿不到 SDK 版本，二进制头里就把最低系统版本填进了 SDK 字段；
+# 系统按这个字段决定窗口和控件用不用新外观，所以要显式传真实的 SDK 版本。
+MIN_OS="$(grep -o 'macOS(\.v[0-9]*)' "$MAC/Package.swift" | head -n 1 | sed -E 's/^macOS\(\.v([0-9]+)\)$/\1.0/')"
+SDK_VERSION="$(xcrun --show-sdk-version)"
+if ! [[ "$MIN_OS" =~ ^[0-9]+\.[0-9]+$ && "$SDK_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+  echo "读不到 Package.swift 里的最低 macOS 版本（$MIN_OS）或 SDK 版本（$SDK_VERSION）" >&2
+  exit 1
+fi
+
 echo "① swift build（$CONFIG）…"
 swift build --package-path "$MAC" -c "$CONFIG" --product "$APP" \
-  -Xlinker -rpath -Xlinker @executable_path/../Frameworks
+  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+  -Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_OS" -Xlinker "$SDK_VERSION"
 BIN="$(swift build --package-path "$MAC" -c "$CONFIG" --show-bin-path)/$APP"
 [ -x "$BIN" ] || { echo "找不到产物 $BIN" >&2; exit 1 }
+HEADER="$(otool -l "$BIN" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{m=$2} f&&/sdk/{print m, $2; exit}')"
+if [ "$HEADER" != "$MIN_OS $SDK_VERSION" ]; then
+  echo "二进制头里记的最低系统版本和 SDK 是「$HEADER」，应为「$MIN_OS $SDK_VERSION」，链接参数没有生效" >&2
+  exit 1
+fi
 
 echo "② 组包…"
 mkdir -p "$MAC/build"

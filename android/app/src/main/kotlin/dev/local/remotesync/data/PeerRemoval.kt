@@ -8,13 +8,7 @@ import java.io.File
 object PeerRemoval {
     /** 返回没删掉的文件所在的目录。文件删不掉不挡住移除，由界面告诉用户 */
     suspend fun remove(peer: Peer, peers: PeerStore, messages: MessageArchive): List<File> = withContext(Dispatchers.IO) {
-        val left = ArrayList<File>()
-        for (message in messages.messages(peer.id).filter { it.direction == MessageDirection.RECEIVED }) {
-            val directory = message.filePath?.let(::File)?.parentFile ?: continue
-            // 上一次没删掉的这一次已经不在了，不算
-            if (!directory.deleteRecursively() && directory.exists()) left += directory
-        }
-        messages.removeAll(peer.id)
+        val left = MessageRemoval.remove(messages.messages(peer.id), messages)
         peers.remove(peer.id)
         left
     }

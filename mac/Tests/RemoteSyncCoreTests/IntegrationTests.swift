@@ -54,21 +54,22 @@ import Testing
         let fileURL = makeTempDirectory().appending(path: "年度 报告.pdf")
         let bytes = Data((0 ..< 300_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
         try bytes.write(to: fileURL)
-        let progress = Box<[Double]>([])
+        let progress = Box<[(sent: Int64, total: Int64)]>([])
         let meta = FileMeta(fileName: "年度 报告.pdf", mimeType: "application/pdf", fileSize: Int64(bytes.count))
-        _ = try await clientB.sendFile(meta, fileURL: fileURL) { fraction in progress.value.append(fraction) }
+        _ = try await clientB.sendFile(meta, fileURL: fileURL) { sent, total in progress.value.append((sent, total)) }
         let received = try #require(host.messages.find(id: meta.id))
         #expect(received.direction == .received)
         #expect(received.fileSize == Int64(bytes.count))
         #expect(received.mimeType == "application/pdf")
         #expect(try Data(contentsOf: received.fileURL!) == bytes)
-        #expect(progress.value.last == 1)
-        #expect(progress.value == progress.value.sorted())
+        // 速度的具体数值跟着机器快慢走，不在这里断言
+        #expect(progress.value.map { $0.sent } == progress.value.map { $0.sent }.sorted())
+        #expect(progress.value.last?.sent == Int64(bytes.count))
 
         // 甲 → 乙：甲按配对时记下的地址回信，乙没有在听，失败原因要能看懂
         let peerB = try #require(host.peers.peers.first)
         #expect(peerB.port == 1)
-        let senderA = Sender(peers: host.peers, messages: host.messages)
+        let senderA = Sender(peers: host.peers, messages: host.messages, tailscale: { nil })
         try senderA.sendText("回信", to: peerB.id)
         let reply = try #require(host.messages.messages.first { $0.direction == .sent })
         try await waitUntil { settled(host.messages, id: reply.id) }
@@ -91,7 +92,7 @@ import Testing
         #expect(hostB.peers.peer(matchingAddress: "127.0.0.1")?.name == "甲")
         #expect(hostB.peers.peers[0].port == a.port)
 
-        let senderA = Sender(peers: hostA.peers, messages: hostA.messages)
+        let senderA = Sender(peers: hostA.peers, messages: hostA.messages, tailscale: { nil })
         try senderA.sendText("你好乙", to: peerB.id)
         let question = try #require(hostA.messages.messages.last)
         try await waitUntil { settled(hostA.messages, id: question.id) }
@@ -99,12 +100,64 @@ import Testing
         #expect(hostB.messages.messages.map(\.text) == ["你好乙"])
 
         let peerA = try #require(hostB.peers.peers.first)
-        let senderB = Sender(peers: hostB.peers, messages: hostB.messages)
+        let senderB = Sender(peers: hostB.peers, messages: hostB.messages, tailscale: { nil })
         try senderB.sendText("你好甲", to: peerA.id)
         try await waitUntil { hostA.messages.messages.count == 2 }
         try await waitUntil { settled(hostB.messages, id: hostB.messages.messages[0].id) }
         #expect(hostA.messages.messages.last?.text == "你好甲")
         #expect(hostA.messages.messages.last?.direction == .received)
+    }
+
+    @Test func receivedFileKeepsTheSendersModificationDate() async throws {
+        let hostA = try Harness(deviceName: "甲")
+        let hostB = try Harness(deviceName: "乙")
+        let b = try await startServer(hostB)
+        defer { Task { await b.server.stop() } }
+        hostB.service.pairApprover = ScriptedApprover(decision: true)
+        let accepted = try await PeerClient.pair(host: "127.0.0.1", port: b.port, announcing: hostA.config.config)
+        let peerB = Peer(name: "乙", host: "127.0.0.1", port: b.port, token: accepted.token)
+        try hostA.peers.upsert(peerB)
+
+        let fileURL = makeTempDirectory().appending(path: "旧文档.pdf")
+        try Data(repeating: 7, count: 4096).write(to: fileURL)
+        // 2020-01-02 03:04:05 UTC
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_577_934_245)], ofItemAtPath: fileURL.path
+        )
+        let senderA = Sender(peers: hostA.peers, messages: hostA.messages, tailscale: { nil })
+        let id = try senderA.sendFile(at: fileURL, to: peerB.id)
+        try await waitUntil { settled(hostA.messages, id: id) }
+        #expect(state(hostA.messages, id: id) == .delivered)
+
+        let received = try #require(hostB.messages.find(id: id))
+        let url = try #require(received.fileURL)
+        let values = try url.resourceValues(forKeys: [.contentModificationDateKey])
+        let stored = try #require(values.contentModificationDate)
+        #expect(abs(stored.timeIntervalSince1970 - 1_577_934_245) < 1)
+    }
+
+    /// 旧版本发的请求里没有这个字段，接收方什么都不设
+    @Test func receivedFileWithoutAModificationDateIsDatedNow() async throws {
+        let host = try Harness(deviceName: "甲")
+        let a = try await startServer(host)
+        defer { Task { await a.server.stop() } }
+        try host.peers.upsert(Peer(name: "乙", host: "127.0.0.1", port: 1, token: "乙的令牌"))
+        let clientB = PeerClient(peer: Peer(name: "甲", host: "127.0.0.1", port: a.port, token: host.config.config.token))
+
+        let fileURL = makeTempDirectory().appending(path: "旧文档.pdf")
+        try Data(repeating: 7, count: 4096).write(to: fileURL)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_577_934_245)], ofItemAtPath: fileURL.path
+        )
+        let meta = FileMeta(fileName: "旧文档.pdf", mimeType: "application/pdf", fileSize: 4096)
+        let before = Date()
+        _ = try await clientB.sendFile(meta, fileURL: fileURL)
+
+        let received = try #require(host.messages.find(id: meta.id))
+        let url = try #require(received.fileURL)
+        let values = try url.resourceValues(forKeys: [.contentModificationDateKey])
+        let stored = try #require(values.contentModificationDate)
+        #expect(abs(stored.timeIntervalSince(before)) < 60)
     }
 
     @Test func pairingByHostnameStillRecognizesThePeerLater() async throws {
@@ -122,7 +175,7 @@ import Testing
         #expect(stored.host == "localhost")
 
         let peerA = try #require(responder.peers.peers.first)
-        let senderB = Sender(peers: responder.peers, messages: responder.messages)
+        let senderB = Sender(peers: responder.peers, messages: responder.messages, tailscale: { nil })
         try senderB.sendText("你好甲", to: peerA.id)
         let greeting = try #require(responder.messages.messages.first)
         try await waitUntil { settled(responder.messages, id: greeting.id) }
@@ -155,7 +208,11 @@ import Testing
         let peersB = PeerStore(fileURL: makeTempDirectory().appending(path: "p.json"))
         let peerA = Peer(name: "甲", host: "127.0.0.1", port: a.port, token: accepted.token)
         try peersB.upsert(peerA)
-        let senderB = Sender(peers: peersB, messages: messagesB)
+        let asked = Box(0)
+        let senderB = Sender(peers: peersB, messages: messagesB, tailscale: {
+            asked.value += 1
+            return nil
+        })
 
         try senderB.sendText("  带空白  ", to: peerA.id)
         let sent = try #require(messagesB.messages.first)
@@ -173,6 +230,8 @@ import Testing
         try await waitUntil { settled(messagesB, id: rejected.id) }
         #expect(state(messagesB, id: rejected.id) == .failed(message: "配对已失效，请重新配对"))
         #expect(host.messages.messages.count == 1)
+        // 对方明确拒绝的失败不去问 Tailscale，那和它无关。前面送成了的那条也不问
+        #expect(asked.value == 0)
 
         #expect(throws: SenderError.self) { try senderB.sendFile(at: makeTempDirectory(), to: peerA.id) }
         try senderB.sendText("   \n ", to: peerA.id)
@@ -187,7 +246,7 @@ import Testing
         let peersB = PeerStore(fileURL: makeTempDirectory().appending(path: "p.json"))
         let peerA = Peer(name: "甲", host: "127.0.0.1", port: 1, token: Tokens.generate())
         try peersB.upsert(peerA)
-        let senderB = Sender(peers: peersB, messages: messagesB)
+        let senderB = Sender(peers: peersB, messages: messagesB, tailscale: { nil })
         try senderB.sendText("等等我", to: peerA.id)
         let failed = try #require(messagesB.messages.first)
         try await waitUntil { settled(messagesB, id: failed.id) }
@@ -242,6 +301,34 @@ import Testing
         let again = try await send(info)
         #expect(again.status == 200)
     }
+
+    /// Mac 自己不提供取截图的三个端点：带对的令牌也回 404 not_found（SPEC §3.2）
+    @Test func screenshotPathsAreUnknownOnTheMacSide() async throws {
+        let host = try Harness(deviceName: "甲")
+        let a = try await startServer(host)
+        defer { Task { await a.server.stop() } }
+        let base = "http://127.0.0.1:\(a.port)"
+        let token = host.config.config.token
+
+        var list = URLRequest(url: try #require(URL(string: "\(base)\(Router.screenshotsPath)")))
+        list.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let listed = try await send(list)
+        #expect(listed.status == 404)
+        #expect(try JSONDecoder().decode(ErrorResponse.self, from: listed.data).error == "not_found")
+
+        var thumbnail = URLRequest(url: try #require(URL(string: "\(base)\(Router.screenshotThumbnailPath(id: "7"))")))
+        thumbnail.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let thumb = try await send(thumbnail)
+        #expect(thumb.status == 404)
+        #expect(try JSONDecoder().decode(ErrorResponse.self, from: thumb.data).error == "not_found")
+
+        var fetch = URLRequest(url: try #require(URL(string: "\(base)\(Router.screenshotFetchPath(id: "7"))")))
+        fetch.httpMethod = "POST"
+        fetch.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let fetched = try await send(fetch)
+        #expect(fetched.status == 404)
+        #expect(try JSONDecoder().decode(ErrorResponse.self, from: fetched.data).error == "not_found")
+    }
 }
 
 @MainActor
@@ -257,7 +344,7 @@ import Testing
         let host = try Harness(deviceName: "甲")
         let peer = Peer(name: "乙", host: "127.0.0.1", port: 1, token: Tokens.generate())
         try host.peers.upsert(peer)
-        let sender = Sender(peers: host.peers, messages: host.messages)
+        let sender = Sender(peers: host.peers, messages: host.messages, tailscale: { nil })
         try sender.sendText("回信", to: peer.id)
         let message = try #require(host.messages.messages.first)
         try await waitUntil { settled(host.messages, id: message.id) }
@@ -280,7 +367,7 @@ import Testing
         let peerB = Peer(name: "乙", host: "127.0.0.1", port: portB, token: accepted.token)
         try hostA.peers.upsert(peerB)
 
-        let senderA = Sender(peers: hostA.peers, messages: hostA.messages)
+        let senderA = Sender(peers: hostA.peers, messages: hostA.messages, tailscale: { nil })
         try senderA.sendText("你好乙", to: peerB.id)
         let message = try #require(hostA.messages.messages.first)
         let outcome = await senderA.outcome(of: message.id)
@@ -290,7 +377,7 @@ import Testing
 
     @Test func deletedMessagesCountAsFailure() async throws {
         let host = try Harness(deviceName: "甲")
-        let sender = Sender(peers: host.peers, messages: host.messages)
+        let sender = Sender(peers: host.peers, messages: host.messages, tailscale: { nil })
         let outcome = await sender.outcome(of: UUID())
         #expect(outcome == .failed(reason: "消息已被删除，不再等待发送结果"))
     }

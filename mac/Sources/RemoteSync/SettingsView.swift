@@ -119,6 +119,28 @@ struct SettingsView: View {
                             message = failure
                         }
                     }
+                Toggle("回车发送", isOn: Binding(
+                    get: { model.enterToSend },
+                    set: {
+                        if let failure = model.setEnterToSend($0) {
+                            message = failure
+                        }
+                    }
+                ))
+                Text("打开以后，输入框里按回车就发送，换行用 Shift+回车。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("提示音和 Dock 弹跳", isOn: Binding(
+                    get: { model.arrivalSoundAndBounce },
+                    set: {
+                        if let failure = model.setArrivalSoundAndBounce($0) {
+                            message = failure
+                        }
+                    }
+                ))
+                Text("关掉以后，收到消息只弹提示条，不响铃，Dock 图标也不弹跳。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 if let message {
                     Text(message)
                         .font(.caption)
@@ -174,7 +196,7 @@ struct MenuBarContent: View {
                     act(on: message)
                 } label: {
                     Label(
-                        "\(model.peers.peer(id: message.peerID)?.name ?? "未知设备")：\(message.summary)",
+                        "\(model.peers.peer(id: message.peerID)?.displayName ?? "未知设备")：\(message.summary)",
                         systemImage: message.kind == .text ? "text.bubble" : Theme.fileSymbol(message)
                     )
                 }

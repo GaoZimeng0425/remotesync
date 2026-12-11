@@ -236,4 +236,50 @@ import Testing
         #expect(throws: TailscaleStatus.Failure.self) { try TailscaleStatus.parse(Data("nope".utf8)) }
         #expect(throws: TailscaleStatus.Failure.self) { try TailscaleStatus.parse(Data("[]".utf8)) }
     }
+
+    /** 2026-12-09 从 `tailscale status --json` 里抄来的样子：状态是带小数秒的，小数只有一位 */
+    @Test func readsBackendStateAndLastSeen() throws {
+        var root = try JSONSerialization.jsonObject(with: Self.fixture) as! [String: Any]
+        root["BackendState"] = "Stopped"
+        let peerDicts = root["Peer"] as! [String: [String: Any]]
+        var phone = peerDicts["nGHI"]!
+        phone["LastSeen"] = "2026-12-08T09:48:33.1Z"
+        var peers = peerDicts
+        peers["nGHI"] = phone
+        root["Peer"] = peers
+        let status = try TailscaleStatus.parse(JSONSerialization.data(withJSONObject: root))
+        #expect(status.backendState == "Stopped")
+        let seen = try #require(status.peers.first { $0.hostName == "锤子 R2" }?.lastSeen)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        #expect(
+            calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: seen)
+                == DateComponents(year: 2026, month: 12, day: 8, hour: 9, minute: 48, second: 33)
+        )
+        // 没有这个键的设备不猜一个时刻
+        #expect(status.peers[0].lastSeen == nil)
+    }
+
+    @Test func onlinePeerHasNoLastSeen() throws {
+        var root = try JSONSerialization.jsonObject(with: Self.fixture) as! [String: Any]
+        let peerDicts = root["Peer"] as! [String: [String: Any]]
+        var pad = peerDicts["nDEF"]!
+        pad["LastSeen"] = "0001-01-01T00:00:00Z"
+        var peers = peerDicts
+        peers["nDEF"] = pad
+        root["Peer"] = peers
+        let status = try TailscaleStatus.parse(JSONSerialization.data(withJSONObject: root))
+        #expect(status.peers[0].lastSeen == nil)
+        // 旧版本的输出里没有本机的状态
+        #expect(try TailscaleStatus.parse(Self.fixture).backendState == nil)
+    }
+
+    @Test func findsDeviceByTheHostAPeerWasSavedWith() throws {
+        let status = try TailscaleStatus.parse(Self.fixture)
+        #expect(status.device(forHost: "xiaomi-pad-9-pro-max.tail31b91.ts.net")?.hostName == "Xiaomi Pad 9 Pro Max")
+        #expect(status.device(forHost: "XIAOMI-PAD-9-PRO-MAX.tail31b91.ts.net.")?.hostName == "Xiaomi Pad 9 Pro Max")
+        #expect(status.device(forHost: "fd7a:115c:a1e0::be2d:7877:1")?.hostName == "Xiaomi Pad 9 Pro Max")
+        #expect(status.device(forHost: "[100.64.23.11]")?.hostName == "锤子 R2")
+        #expect(status.device(forHost: "10.0.0.9") == nil)
+    }
 }

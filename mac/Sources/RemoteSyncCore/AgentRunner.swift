@@ -37,7 +37,7 @@ public final class AgentRunner: AgentBackend {
         }
         return peers.map { peer in
             let platform = peer.platform.map { "（\($0)）" } ?? ""
-            return "\(peer.name)\(platform) \(Peer.bracketed(peer.host)):\(peer.port)"
+            return "\(peer.displayName)\(platform) \(Peer.bracketed(peer.host)):\(peer.port)"
         }.joined(separator: "\n")
     }
 
@@ -66,9 +66,9 @@ public final class AgentRunner: AgentBackend {
     private func settled(_ id: UUID, what: String, to peer: Peer) async throws -> String {
         switch await sender.outcome(of: id) {
         case .delivered:
-            return "已把\(what)发到「\(peer.name)」，消息 ID \(id.uuidString)"
+            return "已把\(what)发到「\(peer.displayName)」，消息 ID \(id.uuidString)"
         case .failed(let reason):
-            throw AgentFailure(reason: "没发到「\(peer.name)」：\(reason)")
+            throw AgentFailure(reason: "没发到「\(peer.displayName)」：\(reason)")
         }
     }
 

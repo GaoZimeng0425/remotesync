@@ -45,6 +45,68 @@ import Testing
         #expect(Tokens.looksValid(store.config.token))
         #expect(ConfigStore(fileURL: url, fallbackDeviceName: "x").config == store.config)
     }
+
+    /// 守「老配置不会被当成损坏」：没有 enterToSend 键的旧 config.json 必须原样解出来，令牌不动
+    @Test func legacyThreeKeyConfigKeepsItsToken() throws {
+        let url = makeTempDirectory().appending(path: "config.json")
+        let json = #"{"deviceName":"麦Book","port":57290,"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#
+        try Data(json.utf8).write(to: url)
+        let store = ConfigStore(fileURL: url, fallbackDeviceName: "别的名字")
+        #expect(!store.config.enterToSend)
+        #expect(store.config.token == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        #expect(store.bearer.accepts("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        let readBack = String(decoding: try Data(contentsOf: url), as: UTF8.self)
+        #expect(readBack == json)
+    }
+}
+
+@MainActor
+@Suite struct LocalConfigCodingTests {
+    private static let legacyJSON = Data(
+        #"{"deviceName":"麦Book","port":57290,"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#.utf8
+    )
+
+    @Test func missingEnterToSendDecodesAsOffAndKeepsTheToken() throws {
+        let config = try JSONDecoder().decode(LocalConfig.self, from: Self.legacyJSON)
+        #expect(!config.enterToSend)
+        #expect(config.token == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        #expect(config.deviceName == "麦Book")
+        #expect(config.port == 57_290)
+    }
+
+    @Test func enterToSendSurvivesACodingRoundTrip() throws {
+        var config = LocalConfig(deviceName: "麦Book")
+        config.enterToSend = true
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(LocalConfig.self, from: data)
+        #expect(decoded.enterToSend)
+        let object = try JSONSerialization.jsonObject(with: data, options: []) as? [String: Any]
+        #expect(object?["enterToSend"] as? Bool == true)
+    }
+
+    @Test func memberwiseInitializerDefaultsEnterToSendToOff() {
+        #expect(!LocalConfig(deviceName: "麦Book").enterToSend)
+    }
+
+    @Test func missingArrivalSoundAndBounceDecodesAsOnAndKeepsTheToken() throws {
+        let config = try JSONDecoder().decode(LocalConfig.self, from: Self.legacyJSON)
+        #expect(config.arrivalSoundAndBounce)
+        #expect(config.token == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    }
+
+    @Test func switchedOffArrivalSoundAndBounceSurvivesACodingRoundTrip() throws {
+        var config = LocalConfig(deviceName: "麦Book")
+        config.arrivalSoundAndBounce = false
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(LocalConfig.self, from: data)
+        #expect(!decoded.arrivalSoundAndBounce)
+        let object = try JSONSerialization.jsonObject(with: data, options: []) as? [String: Any]
+        #expect(object?["arrivalSoundAndBounce"] as? Bool == false)
+    }
+
+    @Test func memberwiseInitializerDefaultsArrivalSoundAndBounceToOn() {
+        #expect(LocalConfig(deviceName: "麦Book").arrivalSoundAndBounce)
+    }
 }
 
 @MainActor

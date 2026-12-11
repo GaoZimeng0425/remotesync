@@ -15,10 +15,22 @@ public final class Sender {
     private let peers: PeerStore
     private let messages: MessageStore
     private var clients: [UUID: PeerClient] = [:]
+    /// 还在路上的上传的把手，取消发送时按消息 ID 找到它停掉
+    private var uploads: [UUID: UploadHandle] = [:]
+    /// 发送失败时问一次本机的 Tailscale 状态，用它把「谁没连上」说准。单测里换成定死的
+    private let tailscale: @Sendable () async -> TailscaleStatus?
+    /// 一条消息有了结果（送达或失败）时叫一次。取消发送的消息已经不在库里，不算
+    public var onSettled: ((Message, DeliveryState) -> Void)?
 
-    public init(peers: PeerStore, messages: MessageStore) {
+    /// [tailscale] 见同名属性
+    public init(
+        peers: PeerStore,
+        messages: MessageStore,
+        tailscale: @escaping @Sendable () async -> TailscaleStatus? = { try? await TailscaleStatus.current() }
+    ) {
         self.peers = peers
         self.messages = messages
+        self.tailscale = tailscale
     }
 
     /// 空白文字不入队，返回 nil
@@ -73,11 +85,22 @@ public final class Sender {
         Task { await deliver(message, peer: peer) }
     }
 
+    /// 取消还在路上的一个文件（SPEC §4.3）。先删记录再停上传，迟到的失败落地时消息已经不在了
+    public func cancelSend(_ message: Message) throws {
+        // 调用方手里那份是菜单弹出来时的样子，以库里的为准
+        guard let current = messages.find(id: message.id), current.kind == .file, current.isOnTheWay else { return }
+        // 自己发的文件指原文件，MessageRemoval 不会删它，没删掉的文件清单用不上
+        _ = try MessageRemoval.remove([current], from: messages)
+        uploads[message.id]?.cancel()
+    }
+
     private func deliver(_ message: Message, peer: Peer? = nil) async {
         guard let peer = peer ?? peers.peer(id: message.peerID) else {
             mark(message, .failed(message: "对端已被移除"))
             return
         }
+        // 发送的任务是入队时就排好的，消息被取消后它照样会跑起来，先看记录还在不在
+        guard messages.find(id: message.id) != nil else { return }
         mark(message, .sending)
         do {
             let client = client(for: peer)
@@ -93,15 +116,30 @@ public final class Sender {
                     fileName: message.fileName ?? fileURL.lastPathComponent,
                     mimeType: message.mimeType ?? "application/octet-stream",
                     fileSize: message.fileSize ?? 0,
-                    createdAt: message.createdAt
+                    createdAt: message.createdAt,
+                    // 传的时候现读：排队到发送之间文件可能又被改过
+                    modifiedAt: FileMeta.modificationTime(of: fileURL)
                 )
-                _ = try await client.sendFile(meta, fileURL: fileURL, progress: throttle(for: message.id))
+                let handle = UploadHandle()
+                uploads[message.id] = handle
+                defer { uploads[message.id] = nil }
+                _ = try await client.sendFile(meta, fileURL: fileURL, progress: throttle(for: message.id), handle: handle)
             }
             mark(message, .delivered)
         } catch {
-            mark(message, .failed(message: FailureText.describe(error)))
+            // 消息被取消后已经不在库里：迟到的失败不标，也不去问 Tailscale
+            if messages.find(id: message.id) != nil {
+                let reason = await reason(for: error, host: peer.host)
+                mark(message, .failed(message: reason))
+            }
         }
         progress.clear(message.id)
+    }
+
+    /// 连对方的路上断掉的失败，问一下 Tailscale 能说准是本机没连上还是对方不在线
+    private func reason(for error: any Error, host: String) async -> String {
+        guard FailureText.isConnectionTrouble(error) else { return FailureText.describe(error) }
+        return FailureText.describe(error, host: host, status: await tailscale())
     }
 
     /// 同一个对端复用会话，连接可以接着用；对端的地址、端口或令牌变了才换新的
@@ -114,23 +152,26 @@ public final class Sender {
         return client
     }
 
-    private func mark(_ message: Message, _ state: DeliveryState) {
-        var updated = message
+    /// internal 是给单测用的。以库里的为准：取消发送有一条很窄的窗口，上传刚完、记录已被删，这时它还会被叫到，什么都不该发生
+    func mark(_ message: Message, _ state: DeliveryState) {
+        guard var updated = messages.find(id: message.id) else { return }
         updated.state = state
         try? messages.update(updated)
+        if SendBadge.Mark(state) != nil {
+            onSettled?(updated, state)
+        }
     }
 
-    /// 进度回调一秒来几十次，只有变化超过 1% 才值得切回主线程更新界面
-    private func throttle(for id: UUID) -> @Sendable (Double) -> Void {
-        let last = Mutex(0.0)
-        return { [progress] fraction in
-            let shouldReport = last.withLock { stored in
-                guard fraction - stored >= 0.01 || fraction >= 1 else { return false }
-                stored = fraction
-                return true
+    /// 进度回调一秒来几十次，百分比变了、传完了或者满了一秒才值得切回主线程更新界面
+    private func throttle(for id: UUID) -> @Sendable (Int64, Int64) -> Void {
+        // 用单调时钟，用户改系统时间不会把速度算错
+        let tracker = Mutex(TransferTracker(startedAt: ProcessInfo.processInfo.systemUptime))
+        return { [progress] sent, total in
+            let entry = tracker.withLock {
+                $0.feed(sent: sent, total: total, at: ProcessInfo.processInfo.systemUptime)
             }
-            if shouldReport {
-                Task { @MainActor in progress.set(fraction, for: id) }
+            if let entry {
+                Task { @MainActor in progress.update(entry, for: id) }
             }
         }
     }
@@ -149,6 +190,12 @@ public extension FileMeta {
             mimeType: type?.preferredMIMEType ?? "application/octet-stream",
             fileSize: Int64(resourceValues.fileSize ?? 0)
         )
+    }
+
+    /// 文件的最后修改时间，Unix 毫秒；读不到是 0
+    static func modificationTime(of url: URL) -> Int64 {
+        guard let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return 0 }
+        return Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
 }
 

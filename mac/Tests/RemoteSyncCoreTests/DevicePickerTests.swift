@@ -8,6 +8,12 @@ import Testing
         Peer(name: name, host: "100.115.92.21", port: 57_290, token: "peer-token-0123456789-abcdefghij")
     }
 
+    private func aliased(_ name: String, _ alias: String?) -> Peer {
+        var peer = peer(name)
+        peer.alias = alias
+        return peer
+    }
+
     @Test func omittedQueryWithOnePairedDeviceUsesIt() {
         let mac = peer("MacBook Pro")
         #expect(DevicePicker.pick(nil, among: [mac]) == .matched(mac))
@@ -62,5 +68,37 @@ import Testing
         let first = peer("手机")
         let second = peer("手机")
         #expect(DevicePicker.pick("手机", among: [first, second]) == .ambiguous(candidates: ["手机", "手机"]))
+    }
+
+    @Test func renamedDeviceIsFoundByAliasAndByReportedName() {
+        let mac = aliased("麦Book", "平板")
+        #expect(DevicePicker.pick("平板", among: [mac]) == .matched(mac))
+        #expect(DevicePicker.pick("麦Book", among: [mac]) == .matched(mac))
+    }
+
+    @Test func aliasAloneDisambiguatesAmongMany() {
+        let mac = aliased("麦Book", "平板")
+        let pixel = peer("Pixel")
+        #expect(DevicePicker.pick("平板", among: [mac, pixel]) == .matched(mac))
+    }
+
+    @Test func exactAliasMatchWinsOverAnotherAliasThatContainsIt() {
+        let mac = aliased("麦Book", "平板")
+        let pixel = aliased("Pixel", "平板二号")
+        #expect(DevicePicker.pick("平板", among: [mac, pixel]) == .matched(mac))
+    }
+
+    @Test func partialAliasMatchIsUsed() {
+        let mac = aliased("麦Book", "平板二号")
+        let pixel = peer("Pixel")
+        #expect(DevicePicker.pick("平板", among: [mac, pixel]) == .matched(mac))
+    }
+
+    @Test func candidatesListDisplayNames() {
+        let mac = aliased("麦Book", "平板")
+        let mini = aliased("Mac mini", "平板")
+        let pixel = peer("Pixel")
+        #expect(DevicePicker.pick("iPad", among: [mac, pixel]) == .notFound(candidates: ["平板", "Pixel"]))
+        #expect(DevicePicker.pick("平板", among: [mac, mini]) == .ambiguous(candidates: ["平板", "平板"]))
     }
 }

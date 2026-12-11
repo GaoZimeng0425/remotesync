@@ -1,5 +1,7 @@
 package dev.local.remotesync
 
+import android.app.Service
+import android.content.Intent
 import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageKind
@@ -7,6 +9,7 @@ import dev.local.remotesync.data.MessageState
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.net.ServerState
+import dev.local.remotesync.service.ReceiveService
 import dev.local.remotesync.ui.testGraph
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -15,7 +18,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import androidx.test.core.app.ApplicationProvider
 import org.robolectric.annotation.Config
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
@@ -68,6 +73,34 @@ class GraphStartTest {
             host.stop()
             host.cleanup()
         }
+    }
+
+    /** 前台服务被系统停掉以后靠 START_STICKY 回来，回来时意图是空的。停了就不再接收，再拉起一次重新开始听 */
+    @Test
+    fun theServiceListensAgainAfterBeingStoppedAndRelaunched() = runBlocking {
+        val graph = testGraph()
+        // 默认端口本机真在跑的 RemoteSync 占着
+        val port = ServerSocket(0).use { it.localPort }
+        assertTrue(graph.settings.update { it.copy(port = port) })
+        val intent = Intent(ApplicationProvider.getApplicationContext(), ReceiveService::class.java)
+
+        val first = Robolectric.buildService(ReceiveService::class.java, intent).create()
+        try {
+            assertEquals(Service.START_STICKY, first.get().onStartCommand(null, 0, 0))
+            waitUntil("接收服务端起来", 15.seconds) { graph.server.state.value is ServerState.Running }
+        } finally {
+            first.destroy()
+        }
+        waitUntil("接收服务端停下", 15.seconds) { graph.server.state.value == ServerState.Stopped }
+
+        val second = Robolectric.buildService(ReceiveService::class.java, intent).create()
+        try {
+            second.get().onStartCommand(null, 0, 0)
+            waitUntil("接收服务端重新起来", 15.seconds) { graph.server.state.value is ServerState.Running }
+        } finally {
+            second.destroy()
+        }
+        waitUntil("接收服务端再停下", 15.seconds) { graph.server.state.value == ServerState.Stopped }
     }
 }
 
