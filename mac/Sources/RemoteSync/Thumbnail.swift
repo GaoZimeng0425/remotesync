@@ -27,7 +27,6 @@ struct Thumbnail: View {
                 ThumbnailCache.store(loaded, for: url)
                 data = loaded
             }
-            }
         }
     }
 }
