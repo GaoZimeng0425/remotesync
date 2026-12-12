@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Send text and files between your own Mac and Android devices over Tailscale, the way you would in a chat app. Both ends are equal. Each one can send and receive, and each keeps its own history.
+Send text and files between your own Mac and Android devices, the way you would in a chat app. The network is Tailscale or Feilian, a corporate VPN from Volcengine. Each device picks one in Settings.
 
 ## What it does
 
@@ -10,13 +10,16 @@ Send text and files between your own Mac and Android devices over Tailscale, the
 - Pair once, and both sides trust each other. The other device shows a confirmation dialog during pairing.
 - The Mac app is a native SwiftUI window. Drop a file on the window to send it. Press ⌘V in the input to send a screenshot, an image, or a file copied in the Finder. ⌘↵ sends, and Settings can make Enter send as well. After the window is closed the app keeps receiving in the background, the window can be kept on top from the View menu, and a menu bar icon shows the receiving status. Each device row in the sidebar shows whether the other device is online. The menu lists recently received items. Click a text to copy it. Click a file to open it. When something arrives, a banner appears in the top-right corner with buttons to copy or open it. The sound and the Dock bounce can be turned off in Settings. When something you sent gets a result and you are not reading that conversation, the Dock icon shows it: "✓" for 5 seconds after a success, "!" after a failure until you come back to RemoteSync. Text messages have a one-click copy button. On the Mac the button appears on hover. On Android it sits next to the timestamp. Both ends can delete a single message, clear a conversation, and give a device a nickname. On the Mac, right-click a message or right-click a device in the sidebar. On Android, long-press a message or long-press a device. Only the records and files on this device go. The other device keeps its own. While a large file is being sent, the bubble shows the percentage, the speed and about how long is left. A send can be cancelled halfway: right-click the bubble on the Mac, or long-press it on Android. The Mac can also fetch recent screenshots from an Android device. Click "取截图" (Fetch screenshot) next to the input to list that device's recent screenshots. Click one and it is sent over. On Android, turn on "允许已配对的设备取这台设备的截图" (let paired devices fetch this device's screenshots) in Settings first.
 - The Android app is a chat-style conversation. In landscape on a tablet, the device list is on the left and the conversation on the right. A foreground service keeps it receiving, even with the screen off, and a new message posts a notification. The notification has a button to copy a text or open a file. Tap Share in any other app and pick RemoteSync. Images, files, and text go into the current conversation as pending items, and nothing is sent until you tap Send. Long-press a received file to open it, share it, or save it somewhere else. Tap the paperclip to pick from recent screenshots and photos, or to choose any other file. Paste a screenshot, an image, or a file into the input and it goes into the pending attachments. Settings can make Enter send as well, and ⌘↵ or Ctrl+↵ sends when a keyboard is attached. Images can also go into the gallery. The screen stays on while a file is being sent and goes back to normal afterwards. A received Android package (APK) installs with one tap, and the system asks you to confirm.
-- When a send fails, the reason says who is not connected. Both ends can tell that this device is off Tailscale and that the other device's name does not resolve. The Mac can also tell that its own Tailscale needs a new login, and that the other device is offline on Tailscale with how long ago it was last seen.
-- It only accepts connections from the Tailscale range and rejects everything else. Every request must carry a token.
+- When a send fails, the reason says who is not connected. Both ends can tell that this device is off Tailscale and that the other device's name does not resolve. The Mac can also tell that its own Tailscale needs a new login, and that the other device is offline on Tailscale with how long ago it was last seen. With Feilian selected, the reason names Feilian instead.
+- Each device picks a connection mode in Settings. With Tailscale it only accepts connections from the Tailscale range. With Feilian it only accepts connections from private network ranges, which is where Feilian assigns its virtual addresses. Two devices on the same LAN can use it too. Everything else is rejected. Every request must carry a token. Removing a device makes the other end forget its token. A removed device that was also paired with another device you still use could pretend to be that device. Regenerate the token to shut it out for good.
+- RemoteSync does not encrypt by itself. Over Tailscale or Feilian the network provides the encryption. Two devices talking directly on a LAN send everything in the clear, and other people on that network can read it.
 - AI assistants can use it. The Mac app has a built-in MCP server. Through it an AI assistant can list paired devices, send text, and send files. Messages it sends land in the conversation like hand-sent ones. See "Let an AI send for you" below.
 
 ## Requirements
 
 Sign in to the same Tailscale network on both devices. On Android, turn the Tailscale switch on.
+
+With Feilian, connect both devices to Feilian, then open Settings on each and set **连接方式** (connection mode) to **飞连**. Feilian hands out a new address every time a device reconnects. RemoteSync follows the change by itself when one device reconnects. When both have reconnected, scan the QR code once more. The existing entry is updated and nothing is duplicated.
 
 ## Build and install
 
@@ -48,13 +51,13 @@ One pairing sets up both sides. Pick any of the three ways below. Open RemoteSyn
 
 **Scan a QR code**
 
-1. On the Mac, click **添加设备** (Add Device) in the window toolbar, then click **显示二维码** (Show QR Code).
+1. On the Mac, click **添加设备** (Add Device) in the window toolbar, then click **显示二维码** (Show QR Code). With Feilian selected, the QR code is already expanded and carries the Mac's Feilian address.
 2. On Android, tap **添加设备** (Add Device) at the top right, then tap **扫码配对** (Scan to Pair) and point the camera at the QR code on the Mac.
 3. A confirmation dialog appears on the Mac. Click **同意** (Agree).
 
 **Start from the Mac**
 
-On the Mac, click **添加设备** (Add Device). The list shows the devices on the Tailscale network. Select the Android device and click **发起配对** (Start Pairing), then tap **同意** (Agree) on Android. If the device is not in the list, type its MagicDNS name or Tailscale IP in the field below.
+On the Mac, click **添加设备** (Add Device). The list shows the devices on the Tailscale network. Select the Android device and click **发起配对** (Start Pairing), then tap **同意** (Agree) on Android. If the device is not in the list, type its MagicDNS name or Tailscale IP in the field below. This way needs Tailscale. With Feilian the Mac shows its QR code instead. Type the other device's IP in the field below to start from the Mac.
 
 **Start from Android**
 
@@ -97,8 +100,11 @@ Pairing fails when the other app is not in the foreground. The message is "请�
 31. Send an image in each direction. Tap its bubble in the conversation: it opens enlarged inside the app. Press Esc on the Mac to close it; tap it or press Back on Android. Also send a photo taken with the camera held upright: the thumbnail in its bubble and the enlarged image are both upright.
 32. Add an image and a non-image file to the pending attachments on each end. The image shows a small thumbnail on the left of its chip, the other shows a file icon, and both chips are the same height.
 33. On the Mac, send a large file and switch to another app right away. When it finishes, the Dock icon shows "✓" for 5 seconds. Send a message to a device that is offline and switch away again: the Dock icon shows "!" until you click it to come back to RemoteSync. While you are reading that conversation, success or failure, nothing shows on the Dock icon.
+34. Choose **飞连** in Settings on both ends, with both devices connected to Feilian. The Mac's Add Device shows the QR code right away. Scan it from Android and click Agree. Each side shows the other. Send a text and a file in both directions.
+35. Disconnect and reconnect Feilian on one device, so its address changes. Within about half a minute, send a text from the other device. It arrives. The other direction works too.
+36. Reconnect Feilian on both devices. Nothing gets through. Scan the Mac's QR code from Android once more and click Agree. The device list still has one entry for it, with its nickname and history. Sending works again.
 
-The receiving side does not have to be checked by hand. `zsh mac/scripts/verify-app.sh` starts the real app and exercises it with curl. All 38 checks passing means the Mac receiver and the entry point for AI assistants work. While the screen is locked the script cannot see the arrival banner, so it skips 3 checks. Then all 35 passing is fine. Quit the running app before you run the script, because that app holds the same port. Unit tests cover the same cases for the Android receiver. Run them on a computer with `cd android && ./gradlew :app:testDebugUnitTest`. After the app is installed on a real device, `zsh android/scripts/verify-device.sh` exercises it. The script only works on debug builds and has 17 checks. When the computer is already paired with the tablet, the check "an unpaired source is rejected" is skipped. Then all 16 passing means the receiver works.
+The receiving side does not have to be checked by hand. `zsh mac/scripts/verify-app.sh` starts the real app and exercises it with curl. All 40 checks passing means the Mac receiver and the entry point for AI assistants work. While the screen is locked the script cannot see the arrival banner, so it skips 3 checks. Then all 37 passing is fine. Quit the running app before you run the script, because that app holds the same port. Unit tests cover the same cases for the Android receiver. Run them on a computer with `cd android && ./gradlew :app:testDebugUnitTest`. After the app is installed on a real device, `zsh android/scripts/verify-device.sh` exercises it. The script only works on debug builds and has 17 checks. When the computer is already paired with the tablet, the check "an unpaired source is rejected" is skipped. Then all 16 passing means the receiver works. When the tablet has no paired device at all, three checks that read the info endpoint are skipped as well, because they need a paired device's token. Then all 14 passing means the receiver works.
 
 ## Let an AI send for you
 

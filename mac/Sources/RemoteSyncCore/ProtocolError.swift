@@ -3,7 +3,7 @@ import Foundation
 /// 接收方按协议返回的错误：每个都对应一个 HTTP 状态码和一个稳定的错误码（SPEC §3.5）
 public enum ProtocolError: Error, Sendable, Hashable {
     case unauthorized
-    case forbiddenNetwork
+    case forbiddenNetwork(ConnectionMode)
     case declined
     case notInForeground
     case busy
@@ -45,7 +45,7 @@ public enum ProtocolError: Error, Sendable, Hashable {
     public var message: String {
         switch self {
         case .unauthorized: "配对已失效"
-        case .forbiddenNetwork: "只接受来自 Tailscale 网络的连接"
+        case .forbiddenNetwork(let mode): mode == .feilian ? "只接受来自飞连或局域网的连接" : "只接受来自 Tailscale 网络的连接"
         case .declined: "对方拒绝了配对"
         case .notInForeground: "对方需要先打开 RemoteSync"
         case .busy: "对方正忙"
@@ -76,13 +76,27 @@ public enum FailureText {
 
     /// 连接没走通时，[status] 是此刻本机的 Tailscale 状态，[host] 是对端记的地址。有它们才能把「谁没连上」说准
     public static func describe(_ error: any Error, host: String?, status: TailscaleStatus?) -> String {
+        describe(error, host: host, status: status, mode: .tailscale, hasPrivateAddress: true)
+    }
+
+    /// 飞连方式下不问 Tailscale：[hasPrivateAddress] 是本机此刻有没有私网地址，一张都没有就说明没连上飞连
+    public static func describe(
+        _ error: any Error,
+        host: String?,
+        status: TailscaleStatus?,
+        mode: ConnectionMode,
+        hasPrivateAddress: Bool
+    ) -> String {
         switch error {
         case let failure as SendFailure:
             describe(failure)
         case let error as ProtocolError:
             error.message
         case let urlError as URLError:
-            transport(urlError.errorCode, fallback: urlError.localizedDescription, host: host, status: status)
+            transport(
+                urlError.errorCode, fallback: urlError.localizedDescription, host: host,
+                status: mode == .tailscale ? status : nil, mode: mode, hasPrivateAddress: hasPrivateAddress
+            )
         default:
             error.localizedDescription
         }
@@ -118,8 +132,27 @@ public enum FailureText {
         }
     }
 
-    /// 连接层面没走通。能确切分清的说清楚：本机的 Tailscale 没连着、要重新登录、对方在 Tailscale 上不在线、对方的名字解析不了。其余的不猜
-    private static func transport(_ code: Int, fallback: String, host: String?, status: TailscaleStatus?) -> String {
+    /// 连接层面没走通。能确切分清的说清楚：本机的 Tailscale 没连着、要重新登录、对方在 Tailscale 上不在线、对方的名字解析不了。其余的不猜。
+    /// 飞连方式下分得清的只剩两种：本机一张私网地址都没有、对方的名字解析不了（SPEC §5.1）
+    private static func transport(
+        _ code: Int,
+        fallback: String,
+        host: String?,
+        status: TailscaleStatus?,
+        mode: ConnectionMode,
+        hasPrivateAddress: Bool
+    ) -> String {
+        if mode == .feilian {
+            if !hasPrivateAddress { return feilianNotConnected }
+            switch code {
+            case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+                return nameNotResolved(host, mode: mode)
+            case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut:
+                return unreachable(mode)
+            default:
+                return fallback
+            }
+        }
         if let status {
             if let local = localTrouble(backendState: status.backendState) {
                 return local
@@ -130,9 +163,9 @@ public enum FailureText {
         }
         switch code {
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-            return nameNotResolved(host)
+            return nameNotResolved(host, mode: mode)
         case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut:
-            return unreachable
+            return unreachable(mode)
         default:
             return fallback
         }
@@ -147,12 +180,20 @@ public enum FailureText {
         }
     }
 
-    static func nameNotResolved(_ host: String?) -> String {
+    static func nameNotResolved(_ host: String?, mode: ConnectionMode = .tailscale) -> String {
         let name = host.map { "「\($0)」" } ?? ""
-        return "解析不了对方的名字\(name)。请确认这台设备的 Tailscale 已连接，再检查地址有没有填对"
+        let rest = mode == .feilian ? "请确认这台设备的飞连已连接" : "请确认这台设备的 Tailscale 已连接"
+        return "解析不了对方的名字\(name)。\(rest)，再检查地址有没有填对"
     }
 
-    static let unreachable = "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
+    static func unreachable(_ mode: ConnectionMode = .tailscale) -> String {
+        mode == .feilian
+            ? "无法连接到对方设备，请确认对方已打开 RemoteSync 且飞连在线"
+            : "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
+    }
+
+    /// 本机一张私网地址都没有，飞连没连上
+    static let feilianNotConnected = "这台设备没有连上飞连。请先连上飞连再重试"
     /// 对方那台机器是通的，端口上却没有程序在听。多半是 RemoteSync 没开，不敢说死，所以带「多半」
     static let notListening = "对方多半没有打开 RemoteSync。请在对方设备打开 RemoteSync 后重试"
     /// 401：对方在接收，只是不认这台设备

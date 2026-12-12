@@ -16,8 +16,9 @@ app/src/main/kotlin/dev/local/remotesync/
     Models.kt                    Message、Peer、LocalConfig、AddressInput、Ids、MessageAction
     WireProtocol.kt              线上 DTO 与 JSON 编解码
     ProtocolError.kt             错误码、发送失败的归因与给用户看的原因
-    NetPolicy.kt                 Tailscale 网段准入与地址规范化
-    TailscaleLink.kt             本机连没连着 Tailscale，看的是网卡上有没有 Tailscale 网段的地址
+    ConnectionMode.kt            连接方式（Tailscale、飞连）：设置里的原始值、还原的缺省规则
+    NetPolicy.kt                 按连接方式的网段准入与地址规范化
+    LinkAddresses.kt             本机网卡按方式归类：隧道的私网地址、局域网的私网地址（先取默认网络那张网卡，`read(context)` 从 ConnectivityManager 拿，读不到按传入顺序）、有没有私网、Tailscale 网段；InterfaceAddress 是纯函数的输入
     Tokens.kt                    令牌生成与校验
     FileName.kt                  文件名净化，按字节截短保住扩展名
     Links.kt                     文字里的网址：认出的范围和点了打开的地址（SPEC §5.5），与 Mac 的 `Links.swift` 是同一套规则
@@ -27,8 +28,8 @@ app/src/main/kotlin/dev/local/remotesync/
     MessageRemoval.kt            删掉一组消息和它们带着的文件，删一条、清空会话、移除设备共用
     FileExport.kt                把收到的文件原样写到应用外面，写坏了就撤掉写了一半的
     AppPaths.kt                  filesDir 下各个目录
-    SettingsStore.kt             SharedPreferences 存设置
-    PeerStore.kt                 peers.json；`rename(id, alias)` 改本机的别名，先写盘再改内存；`upsert` 合并到已有那一条时保留别名
+    SettingsStore.kt             SharedPreferences 存设置，连接方式也在里面
+    PeerStore.kt                 peers.json；`rename(id, alias)` 改本机的别名，先写盘再改内存；`upsert` 合并到已有那一条时保留别名；`identify(fromToken, remoteAddress)` 按 X-RemoteSync-From 再按来源地址认对端（SPEC §3.1），认出就 `reattach` 把地址挪成这次的来源
     SqliteMessageStore.kt        SQLite 消息库，实现 MessageArchive
     PairCode.kt                  配对二维码的解析与判定（SPEC §3.6）
     TransferTracker.kt           传输速度和剩余时间：样本窗口算速度、什么时候值得上报、那一行的文字（SPEC §5.5），与 Mac 的 TransferTracker.swift 是同一套规则
@@ -38,29 +39,30 @@ app/src/main/kotlin/dev/local/remotesync/
   media/
     MediaStoreScreenshots.kt     媒体库里的截图：列表、缩略图、原图，按编号找也只在这两个目录里；PhotoPermission 判读照片的权限
   net/
-    ReceiveServer.kt             Ktor CIO 接收服务端：请求头阶段准入与验令牌，请求体流式写临时文件并按 Content-Length 核对字节数
-    Router.kt                    端点路由，与连接层无关，可以直接用构造的请求做单测；取截图的三个分支也在这里
-    Receiver.kt                  配对、收文字、收文件、取截图的业务逻辑；PairApprover
+    ReceiveServer.kt             Ktor CIO 接收服务端：请求头阶段准入与验令牌，请求体流式写临时文件并按 Content-Length 核对字节数；`mode` 注入本机此刻的连接方式，准入跟着它走
+    Router.kt                    端点路由，与连接层无关，可以直接用构造的请求做单测；取截图的三个分支也在这里；`handle` 的 `mode` 参数管准入
+    Receiver.kt                  配对、收文字、收文件、取截图的业务逻辑；每个端点先鉴权再 `identify` 认对端（SPEC §3.1）；PairApprover
     PairingCoordinator.kt        挂起等用户点同意
-    PeerClient.kt                HttpURLConnection 发送客户端，带上传进度，sendFile 的 cancelled 让写循环每块问一次；initiate 发起配对并把对端存下来
-    Sender.kt                    把文字和文件变成排队中的消息并后台送出；purgeDeliveredCopies 清理已送达文件的副本；cancelSend 取消还在路上的文件（SPEC §4.3）
+    PeerClient.kt                HttpURLConnection 发送客户端，带上传进度，sendFile 的 cancelled 让写循环每块问一次；带 `ownToken` 构造，请求带 X-RemoteSync-From，`pair` 不带；initiate 发起配对并把对端存下来
+    Sender.kt                    把文字和文件变成排队中的消息并后台送出；`ownToken`、`connectionMode`、`connected` 都可注入，单测里一律传定死的值；PeerClient 每次新建（它不持有连接），X-RemoteSync-From 带的总是当前令牌；purgeDeliveredCopies 清理已送达文件的副本；cancelSend 取消还在路上的文件（SPEC §4.3）
+    Announcer.kt                 打招呼（SPEC §4.3）：对每台对端发一次 GET /v1/info，5 秒超时，失败一律忽略；一轮里各对端并行，一轮最多 5 秒多一点
     QrDecode.kt                  相机亮度平面的旋转与 zxing 解码，纯 JVM 可测
   service/
-    ReceiveService.kt            前台服务，只负责换来不被随时回收的待遇
+    ReceiveService.kt            前台服务，只负责换来不被随时回收的待遇；打招呼只由默认网络回调触发：注册时系统立刻对当前默认网络补发一次 onAvailable（这就是服务起来那一轮），之后默认网络变了再各发一轮，销毁时注销；Robolectric 的 shadow 不会补发这一下，服务层的打招呼在 JVM 上验不到
     BootReceiver.kt              开机自启
     Notifications.kt             接收状态与新消息两条通知；新消息通知带一个按钮（SPEC §4.3），文字是「复制」，文件是「打开」
     NotificationActions.kt       新消息通知上「复制」的接收器：读库、写剪贴板、收掉通知，不启动界面
   ui/
-    AppViewModel.kt              界面的状态与动作，附件按会话分桶，草稿按会话各留各的；删消息、清空会话、取消发送和没做干净时的那句提示；截图和回车发送的开关
+    AppViewModel.kt              界面的状态与动作，附件按会话分桶，草稿按会话各留各的；删消息、清空会话、取消发送和没做干净时的那句提示；截图、回车发送和连接方式的开关；`ownAddresses()` 按当前方式给本机地址，`links` 可注入，单测里传定死的
     MainScreen.kt                导航、设备列表（长按设备行出清单）、确认框与提示框、改名的输入框；宽度不小于 720dp 时双栏
     ChatPane.kt                  会话：气泡、文件卡片、输入区（接粘贴进来的图和文件，接硬件键盘的回车），通知「打开」带来的消息在这里走和点气泡同一条路，回形针点开出挑来源的清单，长按一条消息出操作清单；发送中的文件气泡是文件名、进度条、状态文字三行；文件还在的图片气泡左边是缩略图、点一下看大图，别的文件点一下交给系统；待发送的附件条里，图片那一格的左边是小缩略图（`AttachmentThumb`），别的文件还是回形针
     ExportTargets.kt             写到应用外面的两个位置的接法：系统保存框选的地方、相册里新建的一行
-    Common.kt                    标准件（SPEC §5.5）：页面壳、玻璃材质、头像、行卡、屏标题、按钮、输入框、确认框、带输入框的提示框、操作清单、提示框、开关行、看大图层 `ImageViewerDialog`（解码函数 `decodeSampled` 和它用的调度器 `LocalDecodeDispatcher` 也在这里，`decodeSampled` 用 `ImageDecoder`，按照片自带的方向转正；气泡里的缩略图和待发送附件条里的小缩略图都用它）
+    Common.kt                    标准件（SPEC §5.5）：页面壳、玻璃材质、头像、行卡、屏标题、按钮、输入框、确认框、带输入框的提示框、操作清单、提示框、开关行、二选一行 `ChoiceRow`（每颗胶囊自己是一个单选项，contentDescription 带着这一行的标题和选项的名字，读屏聚焦胶囊时念出来；整行只有标题和说明，不可点）、看大图层 `ImageViewerDialog`（解码函数 `decodeSampled` 和它用的调度器 `LocalDecodeDispatcher` 也在这里，`decodeSampled` 用 `ImageDecoder`，按照片自带的方向转正；气泡里的缩略图和待发送附件条里的小缩略图都用它）
     Theme.kt                     Palette 色板与玻璃的取值、Type 字阶、Metrics 间距与形状、固定深色的主题
     Clipboard.kt                 rememberTextCopier，把文字放进剪贴板
     ScanPairScreen.kt            扫码页：CameraX 取景与帧分析
-    AddPeerScreen.kt、SettingsScreen.kt   设置页里有截图的开关（拨到开时申请读照片的权限）和「回车发送」的开关
-app/src/test/kotlin/…            383 个 JVM 单测，平时跑 361 个。协议与准入那部分和 Mac 端是同一组用例，ShareIntentTest 是 Android 独有的
+    AddPeerScreen.kt、SettingsScreen.kt   设置页里有「连接」组（连接方式的二选一行，选了立刻生效）、「本机地址」（跟着方式走，飞连没有可用地址时写明该干什么）、截图的开关（拨到开时申请读照片的权限）和「回车发送」的开关
+app/src/test/kotlin/…            420 个 JVM 单测，平时跑 398 个。协议与准入那部分和 Mac 端是同一组用例，ShareIntentTest 是 Android 独有的
   ShareIntentTest.kt             Robolectric 验分享入口：清单解析、Intent 解析、share 落会话
   GraphStartTest.kt              Robolectric 验前台服务被重复拉起时不重投还在传的消息，走真实的 `Graph.start()`；服务被停掉再拉起来（`START_STICKY`，意图是空的）重新开始听
   PeerRemovalTest.kt             移除设备的整条路：删干净、文件删不掉不挡住、发出的文件副本也删、会话或对端存不下来时停住
@@ -69,7 +71,10 @@ app/src/test/kotlin/…            383 个 JVM 单测，平时跑 361 个。协�
   PeerAliasTest.kt              设备改名的规则和别名的落盘，和 Mac 的 `PeerAliasTests` 是同一组用例
   ui/UiBehaviorTest.kt           界面行为：打开会话落在最新一条、复制键的触达区、点网址交给系统打开、发文件时保持亮屏
   FileExportTest.kt              把文件写到应用外面的那一步：原样写、写坏了撤掉、收尾出错、位置打不开
-  FailureTextTest.kt             连接没走通时说什么：只说能确切知道的，其余照旧
+  FailureTextTest.kt             连接没走通时说什么：只说能确切知道的，其余照旧；Tailscale 方式的每一句和从前逐字一样，飞连方式的另有一组
+  LinkAddressesTest.kt           本机网卡按方式归类（LinkAddressesTest）和连接方式原始值的还原（ConnectionModeTest），和 Mac 端是同一组用例
+  AnnouncerTest.kt               打招呼：每台对端各发一次 /v1/info，一台连不上不影响别的，也不抛
+  SettingsStoreTest.kt           设置存进 Robolectric 的真实 SharedPreferences，写完读一遍确认落盘；连接方式的缺省与还原在这里验
   ui/FileActionsTest.kt         收到的文件长按出来的操作清单：打开、分享、另存、存进相册，各走一遍；安装包点了直接交给系统安装器；自己发的文件清单里只有删除
   CancelSendTest.kt            回环上取消还在路上的文件：排队中、传到一半、赶在连上以前、对方不读、记录存不下来，和 Mac 的 CancelSendTests 是同一组情形
   UploadHardeningTest.kt       接收端的加固：被拒的上传不落盘，断掉、卡住、只关写端的上传不留临时文件，和 Mac 的 UploadHardeningTests 对应
@@ -102,6 +107,7 @@ app/src/test/kotlin/…            383 个 JVM 单测，平时跑 361 个。协�
   ui/NoticeButtonTest.kt        通知按钮从通知一路验到剪贴板和界面（双栏）：复制全文、消息删了、编号撞上、打开文件、文件不在了、界面重建不再打开一次
   ui/NoticeButtonNarrowTest.kt  单栏下从通知的「打开」进会话，退出再进来不再弹打开方式
   ui/EnterToSendTest.kt          回车发送从按键到入库：硬件回车、Ctrl 和 ⌘ 加回车、Shift 加回车换行、小键盘的 Enter、组字中、软键盘的发送动作、只有空白、只有附件；草稿各留各的、移除设备清草稿、设置页的开关
+  ui/ConnectionModeTest.kt       连接方式的设置页：选飞连以后库里是 Feilian、本机地址列 advertised 的地址、没有可用地址时的那句话、ChoiceRow 每颗胶囊自己是单选项（念标题加选项名）、整行不可点、选中的有描边
 app/src/main/res/values/         主题与颜色，界面固定深色
 app/src/main/res/xml/            文件共享路径、备份规则
 ```
@@ -134,7 +140,7 @@ ADB="$HOME/Library/Android/sdk/platform-tools/adb"
 zsh android/scripts/verify-device.sh [adb 序列号]   # 接收端回归，应用要在前台，Mac 的 Tailscale 要开着
 ```
 
-- `verify-device.sh` 一共 17 项。这台 Mac 已和平板配对时「未配对的来源发消息被拒」会跳过：Mac 带着令牌发来的消息是合法的，真发还会在平板上留一条。
+- `verify-device.sh` 一共 17 项。这台 Mac 已和平板配对时「未配对的来源发消息被拒」会跳过：Mac 带着令牌发来的消息是合法的，真发还会在平板上留一条。平板上一台对端都没有时，「带令牌的本机信息」「信息接口的内容类型」「被拒之后仍能读信息」三项也跳过（`/v1/info` 要认对端），这时剩下的 14 项全过就说明接收端正常。
 - 装包会杀掉应用进程。分屏时它那一半会变空、桌面顶到最前，`am start` 会全屏新开一个任务。动手前先看前台是什么，别盖住正在用的应用：
 
   ```sh
@@ -196,10 +202,11 @@ Compose 测试规则给副作用用的是不切线程的测试调度器。`Launc
 - 界面挑进来的文件先拷到 `cacheDir/pending/`，发送时再挪进 `filesDir/outgoing/<消息ID>/`。副本送达后留着，设置页的「清理缓存」才删它。拷贝和清理共用 `Sender.outgoingLock`，不隔离的话拷到一半的目录在库里还没有消息，会被当成没有对应消息的目录删掉。
 - 只有界面在前台时才弹配对确认框，否则回 `409 not_in_foreground`。
 - 没发完的消息只在进程的第一次 `Graph.start()` 里重投。前台服务每被拉起一次都会调它，回到前台也算一次。每次都投的话，还在传的会被并发再传一份。对端按消息 ID 去重，界面上看不出来，只有对端被要求收下几次看得出来。`GraphStartTest` 守着这条。
-- 发不出去时只说能确切知道的事（`data/ProtocolError.kt` 的 `FailureText`）。Android 读不到 `tailscale status`，能确切知道的是两件。本机网卡上没有 Tailscale 网段的地址（`TailscaleLink.addresses()` 为空），就是这台设备没连上。底层异常是 `UnknownHostException`，就是对方的名字解析不了。对方不在线还是没开应用分不清，照旧说连不上和超时，不猜。连接层的失败抛 `SendFailure.Unreachable`，留着底层异常，等知道了本机连没连 Tailscale 再翻成话。`Sender` 的 `onTailscale` 默认真查，单测里一律传定死的值，不然说法跟着跑测试那台机器变。Mac 那一半能多说出本机要重新登录和对方离线，口径在 SPEC §5.1。
+- 发不出去时只说能确切知道的事（`data/ProtocolError.kt` 的 `FailureText`）。Android 读不到 `tailscale status`，能确切知道的是两件，说法跟着连接方式走。本机在当前方式下没有可用地址（Tailscale 是 `LinkAddresses.tailscale` 为空，飞连是 `hasPrivate` 为假），就是这台设备没连上。底层异常是 `UnknownHostException`，就是对方的名字解析不了。对方不在线还是没开应用分不清，照旧说连不上和超时，不猜。连接层的失败抛 `SendFailure.Unreachable`，留着底层异常，等知道了方式本机连没连上再翻成话。`Sender` 的 `connectionMode` 和 `connected` 默认真查（真查要 `context`，生产里 Graph 传 app），单测里一律传定死的值，不然说法跟着跑测试那台机器变。Mac 那一半能多说出本机要重新登录和对方离线，口径在 SPEC §5.1。
+- 连接方式与认对端（SPEC §3.1、§3.4）。准入读的是「此刻」的方式：`ReceiveServer` 的 `mode` 生产里每次都读 `SettingsStore`，换了设置立刻生效，接收服务不用重启；`Router.handle` 的 `mode` 参数管同一件事，`ReceiveServer.serve` 调它时要把方式传下去，不然默认的 Tailscale 会把飞连放行的私网来源挡掉。除 `/v1/pair` 外每个端点先验 `Authorization` 再认对端，`/v1/info` 也认；认的顺序在 `PeerStore.identify`：先按 `X-RemoteSync-From`（常量时间比较，对上就把对端 `reattach` 到这次的来源地址），再按来源地址，都不中是 401。`upsert` 的查找分两步：先在全部记录里按令牌找，找不到再按地址找，不能并成一步——飞连的地址池会复用旧地址，合在一起找会让第一条地址碰巧命中的记录吞掉换了地址的那台；令牌命中就是同一台重新配对，名字、地址、端口照新的换，id、createdAt、别名留着，按地址命中的合并照旧。`Receiver.pair` 在交给确认框前按请求令牌找出已有记录放进 `Pending.known`，确认框的第二句按它有没有来选：有就是「它之前和这台设备配对过，地址从旧变新」那句。发请求带 `X-RemoteSync-From` 用的是构造 `PeerClient` 时给的 `ownToken`；`PeerClient` 不持有连接，`Sender.client` 每次新建，令牌永远是当前的，运行中重新生成令牌也不会带旧的出去。
 - 发起配对走 `PeerClient.initiate`，不要调了 `PeerClient.pair` 再自己存。对方发来的消息按来源地址认对端，手填的是域名时要把它的 IP 一起记进 `Peer.addresses`，否则一律 401。地址由 `NameLookup.addresses` 解析，它会阻塞，整个函数在 `Dispatchers.IO` 上跑。解析不了就照旧只存域名，对方已经存下了这边。`EndToEndTest.pairingByHostnameStillRecognizesThePeerLater` 守着这条。
 - 移除设备走 `PeerRemoval.remove`，在 `Dispatchers.IO` 上做，顺序是文件、会话、对端，前两步交给 `MessageRemoval.remove`，所以发出的文件留下的副本也一起删。文件删不掉不挡住移除，返回没删掉的目录。会话库或对端列表存不下来时抛错，对端还留在列表里，再移一次能接着做完。异常由 `AppViewModel.removePeer` 接住，翻成一句话存进 `removalNotice`，`MainScreen` 用 `NoticeDialog` 弹出来。Robolectric 只把主线程上没接住的异常打进错误输出，用例照样通过，所以这类崩溃只能靠断言提示文案来看有没有接住。`PeerRemovalTest` 和 `ui/RemovePeerTest` 守着这条。
-- `ReceiveServer.serve()` 里每个提前返回的分支都要自己收请求体。引擎丢请求体没有上限，403 那条分支曾经漏了 `discardLeftovers`。构造函数的 `admits` 是准入的判词，默认就是 `NetPolicy.isAllowed`，单测把它换成一律拒绝，才走得到 403。403 有两条用例，一条盯超过上限的不能照收，一条盯没超的要收完并读到 403，两条互补。
+- `ReceiveServer.serve()` 里每个提前返回的分支都要自己收请求体。引擎丢请求体没有上限，403 那条分支曾经漏了 `discardLeftovers`。构造函数的 `admits` 是准入的判词，默认按 `mode()` 判，单测把它换成一律拒绝，才走得到 403。403 有两条用例，一条盯超过上限的不能照收，一条盯没超的要收完并读到 403，两条互补。
 - `NetPolicy` 的解析和 IPv6 压缩要和 Darwin 的 `inet_pton`、`inet_ntop` 一致，Mac 端用的就是它们。开头和结尾的零段都压成 `::`，全零是 `::`；内嵌的点分 IPv4 前面没有 `::` 也要认，IPv4 的前导零不限位数。改了它就拿一批地址两端对照一遍，2026-12-08 用 2270 条对照过：全写、压缩、内嵌点分、方括号、带 zone、前导零、写错的都要有。
 - `Sender.sendFile` 的文件名单独传。挑进来的暂存文件在盘上叫 UUID，用 `local.name` 的话对方收到的就是一串 UUID。
 - 打开收到的文件走 `Intent.createChooser`。按类型直接打开会落到系统配的默认应用，它不一定能打开 `content://` 地址。

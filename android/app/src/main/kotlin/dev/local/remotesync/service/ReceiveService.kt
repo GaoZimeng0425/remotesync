@@ -1,6 +1,8 @@
 package dev.local.remotesync.service
 
 import android.app.Service
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -20,6 +22,7 @@ class ReceiveService : Service() {
         get() = (application as RemoteSyncApp).graph
 
     private var observer: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -29,10 +32,26 @@ class ReceiveService : Service() {
         updateStatus(graph.server.state.value)
         // startForeground 要在主线程调
         observer = graph.scope.launch(Dispatchers.Main) { graph.server.state.collect { updateStatus(it) } }
+        // 默认网络的回调触发打招呼（SPEC §4.3）：注册时系统立刻对当前默认网络补发一次 onAvailable，
+        // 就是服务起来那一轮，之后默认网络变了再各发一轮。注册不上时启动那一轮由 onStartCommand 补，服务销毁时注销
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                graph.announce()
+            }
+        }
+        runCatching {
+            val manager = getSystemService(ConnectivityManager::class.java)
+            if (manager != null) {
+                manager.registerDefaultNetworkCallback(callback)
+                networkCallback = callback
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         graph.start()
+        // 回调没注册上（拿不到 ConnectivityManager 或注册失败）就没有系统补发的那一次，启动那一轮在这里补
+        if (networkCallback == null) graph.announce()
         return START_STICKY
     }
 
@@ -50,6 +69,8 @@ class ReceiveService : Service() {
 
     override fun onDestroy() {
         observer?.cancel()
+        networkCallback?.let { callback -> runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) } }
+        networkCallback = null
         // 服务被停就不再接收
         graph.stop()
         super.onDestroy()

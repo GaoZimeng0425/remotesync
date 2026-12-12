@@ -25,6 +25,8 @@ public final class HTTPServer: Sendable {
         public var port: Int
         public var incomingDirectory: URL
         public var bearer: BearerToken
+        /// 此刻的连接方式，准入按它判。换成读快照的闭包，改了设置立刻生效
+        public var mode: @Sendable () -> ConnectionMode
         public var maxTextBytes: Int
         public var maxFileBytes: Int64
         /// 一个请求进行中，这么久没收到任何字节就断开连接
@@ -36,6 +38,7 @@ public final class HTTPServer: Sendable {
             port: Int = LocalConfig.defaultPort,
             incomingDirectory: URL,
             bearer: BearerToken,
+            mode: @escaping @Sendable () -> ConnectionMode = { .tailscale },
             maxTextBytes: Int = Router.textLimit,
             maxFileBytes: Int64 = 100 << 30,
             idleTimeout: TimeAmount = .seconds(60),
@@ -44,6 +47,7 @@ public final class HTTPServer: Sendable {
             self.port = port
             self.incomingDirectory = incomingDirectory
             self.bearer = bearer
+            self.mode = mode
             self.maxTextBytes = maxTextBytes
             self.maxFileBytes = maxFileBytes
             self.idleTimeout = idleTimeout
@@ -234,8 +238,9 @@ private final class ConnectionHandler: ChannelInboundHandler {
         incoming = nil
         incomingURL = nil
         // 来源不在准入网段：不读请求体，回 403 就关连接
-        guard let host = Self.remoteHost(channel.remoteAddress), NetPolicy.isAllowed(host: host) else {
-            reject(on: channel, error: .forbiddenNetwork)
+        let mode = options.mode()
+        guard let host = Self.remoteHost(channel.remoteAddress), NetPolicy.isAllowed(host: host, mode: mode) else {
+            reject(on: channel, error: .forbiddenNetwork(mode))
             return
         }
         if newHead.method == .POST, Self.path(of: newHead.uri) == Router.filesPath {
@@ -297,17 +302,18 @@ private final class ConnectionHandler: ChannelInboundHandler {
         } else {
             request.body = body
         }
-        let receiver = receiver
-        let options = options
-        let failure = failure
-        let version = head.version
-        Task {
-            let response: HTTPResponse
-            if let failure {
-                response = .error(failure)
-            } else {
-                response = await Router.handle(request, receiver: receiver, textLimit: options.maxTextBytes)
-            }
+            let receiver = receiver
+            let options = options
+            let failure = failure
+            let version = head.version
+            let mode = options.mode
+            Task {
+                let response: HTTPResponse
+                if let failure {
+                    response = .error(failure)
+                } else {
+                    response = await Router.handle(request, receiver: receiver, textLimit: options.maxTextBytes, mode: mode)
+                }
             // 接收方正常收尾会自己把文件挪走；没挪走的（被拒、出错）在这里清掉
             if let temporaryURL { try? FileManager.default.removeItem(at: temporaryURL) }
             // Channel 的写是线程安全的：任何线程都能提交，由事件循环按序发出

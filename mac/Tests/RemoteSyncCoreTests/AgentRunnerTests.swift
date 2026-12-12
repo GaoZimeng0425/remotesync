@@ -17,8 +17,9 @@ import Testing
         }
     }
 
+    /// 令牌跟着名字走：PeerStore.upsert 把令牌相等也当同一台设备合并，多台对端不能共用一个令牌
     private func peer(_ name: String, platform: String? = nil, host: String = "100.119.43.15", port: Int = 57_290) -> Peer {
-        Peer(name: name, host: host, port: port, token: "peer-token-0123456789-abcdefghij", platform: platform)
+        Peer(name: name, host: host, port: port, token: "peer-token-\(name)-0123456789", platform: platform)
     }
 
     /// 甲乙在回环上互配好，runner 站在甲这边

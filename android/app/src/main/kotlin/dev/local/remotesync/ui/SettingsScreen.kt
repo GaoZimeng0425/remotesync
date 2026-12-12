@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.media.PhotoPermission
 import dev.local.remotesync.net.ServerState
 import kotlinx.coroutines.launch
@@ -106,11 +107,24 @@ fun SettingsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             // 字段一改，「已保存」就不能再留着：它说的已经不是屏幕上这组值了
             if (saved && !dirty) Text("已保存", style = Type.note, color = Palette.textSecondary)
 
+            SectionHeader("连接")
+            val connectionMode by viewModel.connectionMode.collectAsStateWithLifecycle()
+            ChoiceRow(
+                title = "连接方式",
+                caption = "选飞连时，两台设备都连着飞连，或者在同一个局域网里，就能互发。换过来以后要重新扫码配对一次。",
+                options = ConnectionMode.entries.map { it to it.title },
+                selected = connectionMode,
+                onSelect = { viewModel.setConnectionMode(it) },
+            )
+
             SectionHeader("本机地址")
             val addresses = viewModel.ownAddresses()
             if (addresses.isEmpty()) {
                 Text(
-                    "没有找到 Tailscale 地址。请先打开 Tailscale，连上以后回到这里。",
+                    when (connectionMode) {
+                        ConnectionMode.Tailscale -> "没有找到 Tailscale 地址。请先打开 Tailscale，连上以后回到这里。"
+                        ConnectionMode.Feilian -> "没有找到可用于飞连的地址。请先连上飞连，或者连上一个局域网。"
+                    },
                     style = Type.note,
                     color = Palette.textSecondary,
                 )

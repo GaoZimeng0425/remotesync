@@ -244,7 +244,7 @@ private final class SilentPeer: @unchecked Sendable {
         handle.cancel()
 
         await #expect(throws: URLError.self) {
-            try await PeerClient(peer: env.peer).sendFile(meta, fileURL: fileURL, handle: handle)
+            try await PeerClient(peer: env.peer, ownToken: { "" }).sendFile(meta, fileURL: fileURL, handle: handle)
         }
         #expect(env.receiver.messages.messages.isEmpty)
         #expect(incomingOf(env).isEmpty)

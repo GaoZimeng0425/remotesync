@@ -30,6 +30,8 @@ import Testing
 
     @Test func infoEchoesDeviceName() async throws {
         let h = try Harness()
+        // /v1/info 也要认对端（SPEC §3.1）：来源地址对得上才告诉它这台设备在听
+        try h.registerPeer(host: "100.64.1.1")
         let response = await Router.handle(request("GET", "/v1/info", token: h.config.config.token), receiver: h.service)
         #expect(response.status == 200)
         #expect(try Wire.decode(InfoResponse.self, from: response.body) == InfoResponse(deviceName: "接收方", port: 57_290))
@@ -270,5 +272,220 @@ import Testing
         }
         coordinator.resolve(false)
         #expect(try await first.value == false)
+    }
+}
+
+/// 认对端（SPEC §3.1）：发送方令牌头优先，来源地址兜底；带令牌的请求把对端跟到新地址
+@MainActor
+@Suite struct PeerRecognitionTests {
+    private let token = "peer-token-0123456789-abcdefghij"
+    private let otherToken = "other-token-0123456789-abcdefghi"
+
+    /// h.request 在 RouterTests 里是 private，这里照抄一份
+    func request(_ method: String, _ path: String, token: String?, from host: String, sender: String? = nil, body: Data? = nil) -> HTTPRequest {
+        var headers: [String: String] = [:]
+        if let token { headers["authorization"] = "Bearer \(token)" }
+        if let sender { headers["x-remotesync-from"] = sender }
+        return HTTPRequest(method: method, path: path, headers: headers, body: body, remoteHost: host)
+    }
+
+    @Test func theSenderTokenHeaderFollowsAPeerToItsNewAddress() async throws {
+        let h = try Harness()
+        let stored = try h.peers.upsert(Peer(name: "对端", host: "100.64.1.1", port: 2, token: token, alias: "老朋友"))
+        let payload = TextPayload(text: "换地址了")
+        let response = await Router.handle(
+            request("POST", "/v1/messages", token: h.config.config.token, from: "100.64.9.9", sender: token, body: try Wire.encode(payload)),
+            receiver: h.service
+        )
+        #expect(response.status == 200)
+        let moved = try #require(h.peers.peer(id: stored.id))
+        #expect(moved.host == "100.64.9.9")
+        #expect(moved.addresses == ["100.64.9.9"])
+        #expect(moved.alias == "老朋友")
+        #expect(moved.id == stored.id)
+    }
+
+    @Test func theTokenOfARemovedDeviceIsRejectedAndKeepsOtherRecordsIntact() async throws {
+        let h = try Harness()
+        let gone = try h.peers.upsert(Peer(name: "移除的", host: "100.64.1.1", port: 2, token: token))
+        let kept = try h.peers.upsert(Peer(name: "还在的", host: "100.64.1.2", port: 2, token: otherToken))
+        try h.peers.remove(id: gone.id)
+        // 被移除的设备从它原来的地址重发：令牌对不上，地址也对不上任何记录
+        let response = await Router.handle(
+            request("POST", "/v1/messages", token: h.config.config.token, from: "100.64.1.1", sender: token, body: try Wire.encode(TextPayload(text: "冒充"))),
+            receiver: h.service
+        )
+        #expect(response.status == 401)
+        let unchanged = try #require(h.peers.peer(id: kept.id))
+        #expect(unchanged.host == "100.64.1.2")
+        #expect(unchanged.addresses == nil)
+        #expect(h.messages.messages.isEmpty)
+    }
+
+    @Test func anOldPeerWithoutTheHeaderIsStillRecognizedByItsAddress() async throws {
+        let h = try Harness()
+        try h.registerPeer(host: "100.64.1.1", token: token)
+        let response = await Router.handle(
+            request("POST", "/v1/messages", token: h.config.config.token, from: "100.64.1.1", body: try Wire.encode(TextPayload(text: "旧版本"))),
+            receiver: h.service
+        )
+        #expect(response.status == 200)
+    }
+
+    @Test func aSourceAddressThatMatchesNothingIsUnauthorized() async throws {
+        let h = try Harness()
+        try h.registerPeer(host: "100.64.1.1", token: token)
+        let response = await Router.handle(
+            request("POST", "/v1/messages", token: h.config.config.token, from: "100.64.9.9", body: try Wire.encode(TextPayload(text: "陌生人"))),
+            receiver: h.service
+        )
+        #expect(response.status == 401)
+    }
+
+    @Test func theTokenWinsWhenTheSourceAddressBelongsToAnotherPeer() async throws {
+        let h = try Harness()
+        let first = try h.peers.upsert(Peer(name: "甲", host: "100.64.1.1", port: 2, token: token))
+        let second = try h.peers.upsert(Peer(name: "乙", host: "100.64.1.2", port: 2, token: otherToken))
+        let response = await Router.handle(
+            request("POST", "/v1/messages", token: h.config.config.token, from: "100.64.1.2", sender: token, body: try Wire.encode(TextPayload(text: "我是甲"))),
+            receiver: h.service
+        )
+        #expect(response.status == 200)
+        #expect(h.messages.messages.first?.peerID == first.id)
+        #expect(h.peers.peer(id: second.id)?.host == "100.64.1.2")
+    }
+
+    @Test func infoRecognizesTheSenderAndMovesThePeerAlong() async throws {
+        let h = try Harness()
+        try h.registerPeer(host: "100.64.1.1", token: token)
+        let ok = await Router.handle(
+            request("GET", "/v1/info", token: h.config.config.token, from: "100.64.9.9", sender: token),
+            receiver: h.service
+        )
+        #expect(ok.status == 200)
+        #expect(h.peers.peers[0].host == "100.64.9.9")
+
+        let stranger = await Router.handle(
+            request("GET", "/v1/info", token: h.config.config.token, from: "100.64.1.1", sender: "unknown-token-0123456789-abc"),
+            receiver: h.service
+        )
+        #expect(stranger.status == 401)
+    }
+
+    /// Authorization 是接收方的，X-RemoteSync-From 是发送方的；带反了两个都对不上
+    @Test func theTwoHeadersSwappedAreUnauthorized() async throws {
+        let h = try Harness()
+        try h.registerPeer(host: "100.64.1.1", token: token)
+        let response = await Router.handle(
+            request("POST", "/v1/messages", token: token, from: "100.64.1.1", sender: h.config.config.token, body: try Wire.encode(TextPayload(text: "带反了"))),
+            receiver: h.service
+        )
+        #expect(response.status == 401)
+        #expect(h.messages.messages.isEmpty)
+    }
+
+    /// 同一令牌再来配对：还是一条记录，host、port、name 照新的换，id、createdAt、别名留旧的，addresses 只有新地址
+    @Test func rePairingWithTheSameTokenReplacesInsteadOfDuplicating() async throws {
+        let h = try Harness()
+        let stored = try h.peers.upsert(Peer(name: "旧名字", host: "100.64.1.1", port: 2, token: token, alias: "老朋友"))
+        h.service.pairApprover = ScriptedApprover(decision: true)
+        let body = try Wire.encode(PairRequest(deviceName: "新名字", port: 3, token: token))
+        let response = await Router.handle(request("POST", "/v1/pair", token: nil, from: "100.64.9.9", body: body), receiver: h.service)
+        #expect(response.status == 200)
+        #expect(h.peers.peers.count == 1)
+        let merged = h.peers.peers[0]
+        #expect(merged.id == stored.id)
+        #expect(merged.createdAt == stored.createdAt)
+        #expect(merged.alias == "老朋友")
+        #expect(merged.name == "新名字")
+        #expect(merged.host == "100.64.9.9")
+        #expect(merged.port == 3)
+        #expect(merged.addresses == ["100.64.9.9"])
+    }
+
+    /// 交叉场景（SPEC §3.4）：乙的地址上来了一个带甲令牌的配对。查找分两步、令牌优先，
+    /// 更新的是甲不是乙；乙一个字都不动，列表里还是两条
+    @Test func pairingWithATokenFromAnotherPeersAddressUpdatesTheTokenOwner() async throws {
+        let h = try Harness()
+        let jia = try h.peers.upsert(Peer(name: "甲", host: "100.64.1.1", port: 2, token: token, alias: "老甲"))
+        let yi = try h.peers.upsert(Peer(name: "乙", host: "100.64.9.9", port: 2, token: otherToken))
+        h.service.pairApprover = ScriptedApprover(decision: true)
+        let body = try Wire.encode(PairRequest(deviceName: "甲的新名字", port: 3, token: token))
+        let response = await Router.handle(request("POST", "/v1/pair", token: nil, from: "100.64.9.9", body: body), receiver: h.service)
+        #expect(response.status == 200)
+        #expect(h.peers.peers.count == 2)
+        let updatedJia = try #require(h.peers.peer(id: jia.id))
+        #expect(updatedJia.name == "甲的新名字")
+        #expect(updatedJia.host == "100.64.9.9")
+        #expect(updatedJia.port == 3)
+        #expect(updatedJia.alias == "老甲")
+        #expect(updatedJia.addresses == ["100.64.9.9"])
+        #expect(h.peers.peer(id: yi.id) == yi)
+    }
+
+    /// 确认框要分清「原来那台换了地址」和「别的设备冒充它」（SPEC §3.4、§5.5）：
+    /// approver 拿到请求令牌对上的那条记录，对不上时是 nil
+    @Test func pairingHandsTheKnownPeerToTheApprover() async throws {
+        let h = try Harness()
+        let stored = try h.peers.upsert(Peer(name: "旧名字", host: "100.64.1.1", port: 2, token: token))
+        let coordinator = PairingCoordinator()
+        h.service.pairApprover = coordinator
+
+        // 先来一个陌生人：请求里的令牌对不上任何记录
+        let strangerBody = try Wire.encode(PairRequest(deviceName: "陌生人", port: 3, token: Tokens.generate()))
+        let stranger = Task {
+            await Router.handle(
+                request("POST", "/v1/pair", token: nil, from: "100.64.9.9", body: strangerBody),
+                receiver: h.service
+            )
+        }
+        try await waitUntil { coordinator.pending != nil }
+        // pending?.known 是双重可选，比 nil 会被内层的 nil 骗过去，先取出来
+        let strangerPending = try #require(coordinator.pending)
+        #expect(strangerPending.known == nil)
+        #expect(strangerPending.remote.address == "100.64.9.9")
+        coordinator.resolve(false)
+        #expect(await stranger.value.status == 403)
+
+        // 同一台设备换了地址再来：approver 拿到它原来的那条记录
+        let returningBody = try Wire.encode(PairRequest(deviceName: "新名字", port: 3, token: token))
+        let returning = Task {
+            await Router.handle(
+                request("POST", "/v1/pair", token: nil, from: "100.64.9.9", body: returningBody),
+                receiver: h.service
+            )
+        }
+        try await waitUntil { coordinator.pending != nil }
+        let returningPending = try #require(coordinator.pending)
+        #expect(returningPending.known?.id == stored.id)
+        #expect(returningPending.known?.host == "100.64.1.1")
+        coordinator.resolve(false)
+        #expect(await returning.value.status == 403)
+        // 拒绝了就不动记录
+        #expect(h.peers.peers[0].host == "100.64.1.1")
+    }
+}
+
+/// 准入跟着此刻的连接方式走（SPEC §3.1、§6 第 48 条）
+@MainActor
+@Suite struct AdmissionModeTests {
+    func request(from host: String?) -> HTTPRequest {
+        HTTPRequest(method: "GET", path: "/v1/info", headers: [:], remoteHost: host)
+    }
+
+    @Test func feilianModeAcceptsPrivateSourcesAndRejectsTailscaleOnes() async throws {
+        let h = try Harness()
+        let allowed = await Router.handle(request(from: "192.168.58.204"), receiver: h.service, mode: { .feilian })
+        #expect(allowed.status == 401)
+        let rejected = await Router.handle(request(from: "100.64.1.1"), receiver: h.service, mode: { .feilian })
+        #expect(rejected.status == 403)
+        #expect(try Wire.decode(ErrorResponse.self, from: rejected.body).message == "只接受来自飞连或局域网的连接")
+    }
+
+    @Test func tailscaleModeRejectsPrivateSourcesWithItsOwnMessage() async throws {
+        let h = try Harness()
+        let rejected = await Router.handle(request(from: "192.168.58.204"), receiver: h.service, mode: { .tailscale })
+        #expect(rejected.status == 403)
+        #expect(try Wire.decode(ErrorResponse.self, from: rejected.body).message == "只接受来自 Tailscale 网络的连接")
     }
 }

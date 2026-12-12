@@ -20,17 +20,20 @@ public enum Router {
     public static func handle(
         _ request: HTTPRequest,
         receiver: any Receiving,
-        textLimit: Int = Router.textLimit
+        textLimit: Int = Router.textLimit,
+        mode: @escaping @Sendable () -> ConnectionMode = { .tailscale }
     ) async -> HTTPResponse {
-        guard let host = request.remoteHost, NetPolicy.isAllowed(host: host) else {
-            return .error(.forbiddenNetwork)
+        // 准入读的是此刻的方式，换了设置立刻生效，不重启接收服务
+        let connectionMode = mode()
+        guard let host = request.remoteHost, NetPolicy.isAllowed(host: host, mode: connectionMode) else {
+            return .error(.forbiddenNetwork(connectionMode))
         }
-        let remote = RemoteHost(address: host)
+        let remote = RemoteHost(address: host, senderToken: request.headers["x-remotesync-from"].map(Tokens.normalize))
         do {
             switch (request.method, request.path) {
             case ("GET", Router.infoPath):
                 try await checkAuthorization(request, receiver: receiver)
-                return .json(await receiver.info())
+                return .json(try await receiver.info(from: remote))
 
             case ("POST", Router.pairPath):
                 let payload: PairRequest = try decodeBody(request, as: PairRequest.self, limit: textLimit)

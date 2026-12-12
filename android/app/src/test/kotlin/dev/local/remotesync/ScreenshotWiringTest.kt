@@ -70,7 +70,7 @@ class ScreenshotWiringTest {
         val peer = registerPeer()
         allow()
 
-        val response = graph.receiver.fetchScreenshot("5", "127.0.0.1")
+        val response = graph.receiver.fetchScreenshot("5", fromToken = null, remoteAddress = "127.0.0.1")
 
         val message = graph.messages.find(response.id, MessageDirection.SENT)
         assertNotNull(message)
@@ -105,7 +105,7 @@ class ScreenshotWiringTest {
         val peer = registerPeer()
         allow()
 
-        val error = runCatching { graph.receiver.fetchScreenshot("7", "127.0.0.1") }.exceptionOrNull()
+        val error = runCatching { graph.receiver.fetchScreenshot("7", fromToken = null, remoteAddress = "127.0.0.1") }.exceptionOrNull()
 
         assertTrue("应当回找不到，实际是 $error", error is ProtocolError.NotFound)
         assertEquals(0, pending.listFiles()?.size)

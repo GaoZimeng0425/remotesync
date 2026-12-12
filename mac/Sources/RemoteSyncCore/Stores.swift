@@ -1,5 +1,23 @@
 import Foundation
 import Observation
+import Synchronization
+
+/// 事件循环线程上同步可读的连接方式快照，随 config 一起更新。准入在 NIO 线程上判，不碰主线程
+public final class ModeSnapshot: Sendable {
+    private let value: Mutex<ConnectionMode>
+
+    public init(_ initial: ConnectionMode) {
+        value = Mutex(initial)
+    }
+
+    public func update(_ mode: ConnectionMode) {
+        value.withLock { $0 = mode }
+    }
+
+    public var current: ConnectionMode {
+        value.withLock { $0 }
+    }
+}
 
 public struct AppPaths: Sendable, Hashable {
     public let root: URL
@@ -75,6 +93,8 @@ public final class ConfigStore {
     public private(set) var config: LocalConfig
     /// 给事件循环线程同步校验令牌用的快照，随 config 一起更新
     public let bearer: BearerToken
+    /// 给事件循环线程同步读连接方式用的快照，随 config 一起更新
+    public let mode = ModeSnapshot(.tailscale)
     private let fileURL: URL
 
     public init(fileURL: URL, fallbackDeviceName: String) {
@@ -90,6 +110,7 @@ public final class ConfigStore {
         }
         config = initial
         bearer = BearerToken(initial.token)
+        mode.update(initial.connectionMode)
     }
 
     public func update(_ edit: (inout LocalConfig) -> Void) throws {
@@ -102,6 +123,7 @@ public final class ConfigStore {
         try JSONFile.write(next, to: fileURL)
         config = next
         bearer.update(next.token)
+        mode.update(next.connectionMode)
     }
 
     /// 旧令牌全部作废：已配对的设备必须重新配对
@@ -128,7 +150,7 @@ public final class PeerStore {
         peers.first { $0.id == id }
     }
 
-    /// 按连接来源认对端：来源是 IP 时按规范形式比较，对上的可能是它的地址，也可能是它登记过的任一 Tailscale IP
+    /// 按连接来源认对端：来源是 IP 时按规范形式比较，对上的可能是它的地址，也可能是它登记过的任一地址
     public func peer(matchingAddress address: String) -> Peer? {
         peers.first { peer in
             NetPolicy.sameAddress(peer.host, address)
@@ -136,11 +158,54 @@ public final class PeerStore {
         }
     }
 
+    /// 按发送方令牌头认对端（SPEC §3.1）：对端记录里的 token 是配对时对方留下的它自己的令牌
+    public func peer(matchingToken token: String) -> Peer? {
+        peers.first { Tokens.constantTimeEquals($0.token, token) }
+    }
+
+    /// 认对端（SPEC §3.1），发消息、传文件、取截图和 /v1/info 走同一条路：先按发送方令牌头认，
+    /// 认出而来源地址是没见过的就把它挪过去——飞连的地址每次重连都会变，靠这一条跟住对端；
+    /// 没带头或对不上，再按来源地址认（旧版本的对端）；都对不上就是没配过对
+    public func peer(senderToken: String?, from address: String) throws -> Peer {
+        if let token = senderToken.map(Tokens.normalize), !token.isEmpty, let matched = peer(matchingToken: token) {
+            let known = NetPolicy.sameAddress(matched.host, address)
+                || (matched.addresses ?? []).contains { NetPolicy.sameAddress($0, address) }
+            if !known {
+                try move(id: matched.id, to: address)
+                return peers.first { $0.id == matched.id } ?? matched
+            }
+            return matched
+        }
+        guard let byAddress = peer(matchingAddress: address) else { throw ProtocolError.unauthorized }
+        return byAddress
+    }
+
+    /// 把一条对端挪到新地址：host 换成规范形式的新地址，addresses 换成只有它
+    public func move(id: UUID, to address: String) throws {
+        guard let index = peers.firstIndex(where: { $0.id == id }) else { return }
+        let canonical = NetPolicy.canonicalAddress(address)
+        peers[index].host = canonical
+        peers[index].addresses = [canonical]
+        try persist()
+    }
+
     /// 同一地址只留一条；重新配对会更新名字与令牌。返回最终留下的那条。
-    /// 地址相同的判据放宽到 IP：一次配对记的是 MagicDNS 名、另一次记的是 IP 时也认作同一台
+    /// 地址相同的判据放宽到 IP：一次配对记的是 MagicDNS 名、另一次记的是 IP 时也认作同一台。
+    /// 令牌相等也是同一台（SPEC §3.4）：换地址再来配对时照新记录换，不并地址
     @discardableResult
     public func upsert(_ peer: Peer) throws -> Peer {
         let host = Peer.normalized(peer.host)
+        if let index = peers.firstIndex(where: { Tokens.constantTimeEquals($0.token, peer.token) }) {
+            let previous = peers[index]
+            var merged = peer
+            merged.id = previous.id
+            merged.createdAt = previous.createdAt
+            // 别名只在本机，重新配对不改它
+            merged.alias = previous.alias
+            peers[index] = merged
+            try persist()
+            return merged
+        }
         if let index = peers.firstIndex(where: { existing in
             Peer.normalized(existing.host) == host
                 || (peer.addresses ?? []).contains { address in
@@ -152,7 +217,6 @@ public final class PeerStore {
             var merged = peer
             merged.id = previous.id
             merged.createdAt = previous.createdAt
-            // 别名只在本机，重新配对不改它
             merged.alias = previous.alias
             // 两边知道的 IP 都留下，之后换一种地址配对也还认得
             var known = Set((previous.addresses ?? []) + (peer.addresses ?? []))

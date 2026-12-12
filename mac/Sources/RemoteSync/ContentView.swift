@@ -41,7 +41,7 @@ struct ContentView: View {
             Button("同意") { model.pairing.resolve(true) }
         } message: {
             if let pending = model.pairing.pending {
-                Text("「\(pending.request.deviceName)」想和这台 Mac 互发消息。\n同意后双方可以互发文字和文件。")
+                Text(PairingConfirmation.message(for: pending))
             }
         }
         .confirmationDialog(
@@ -114,6 +114,21 @@ struct ContentView: View {
     }
 }
 
+/// 配对确认框的正文（SPEC §5.5「配对的确认框」）。来源地址一定要写出来，第二句看请求里的令牌
+/// 有没有对上已有记录：只凭对方自报的名字，分不清是原来那台换了地址，还是别的设备冒充它。
+/// 地址过一遍规范形式：双栈监听下 IPv4 的来源带着 `::ffff:` 前缀，不原样给用户看
+enum PairingConfirmation {
+    static func message(for pending: PairingCoordinator.Pending) -> String {
+        let address = NetPolicy.canonicalAddress(pending.remote.address)
+        let first = "「\(pending.request.deviceName)」想和这台 Mac 互发消息，来自 \(address)。"
+        if let known = pending.known {
+            let second = "它之前和这台 Mac 配对过，地址从 \(known.host) 变成了 \(address)。同意后按新的地址更新它，会话记录和别名都留着。"
+            return "\(first)\n\(second)"
+        }
+        return "\(first)\n同意后双方可以互发文字和文件。"
+    }
+}
+
 /// SwiftUI 没有直接拿到 NSWindow 的办法，靠一个空视图把自己所在的窗口报上去
 private struct MainWindowAnchor: NSViewRepresentable {
     let report: (NSWindow) -> Void
@@ -141,6 +156,13 @@ private struct MainWindowAnchor: NSViewRepresentable {
 struct NoPeerView: View {
     @Environment(AppModel.self) private var model
 
+    /// 空设备列表那句跟连接方式走（SPEC §5.5），钉在这里给测试断言
+    static func emptySentence(_ mode: ConnectionMode) -> String {
+        mode == .feilian
+            ? "添加一台连着飞连、或者在同一个局域网里的设备，就可以互发文字和文件。"
+            : "添加一台 Tailscale 网络里的设备，就可以互发文字和文件。"
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "arrow.triangle.2.circlepath")
@@ -149,7 +171,7 @@ struct NoPeerView: View {
             Text("还没有已配对的设备")
                 .font(.title3)
                 .bold()
-            Text("添加一台 Tailscale 网络里的设备，就可以互发文字和文件。")
+            Text(Self.emptySentence(model.connectionMode))
                 .foregroundStyle(.secondary)
             Button("添加设备…") {
                 model.isAddingPeer = true
@@ -300,11 +322,14 @@ struct ServerStatusView: View {
         if case .failed(let message) = model.serverState {
             return message
         }
-        return "这台 Mac 在 Tailscale 网络里的地址：\(selfAddress)"
+        return "这台 Mac 在 \(model.connectionMode == .feilian ? "飞连或局域网" : "Tailscale 网络")里的地址：\(selfAddress)"
     }
 
     private var selfAddress: String {
-        model.tailscale?.selfDevice.dnsName ?? model.tailscale?.selfDevice.addresses.first ?? "未知"
+        if model.connectionMode == .feilian {
+            return LocalAddresses.advertised(model.readLocalAddresses(), defaultInterface: model.readDefaultInterface()) ?? "未知"
+        }
+        return model.tailscale?.selfDevice.dnsName ?? model.tailscale?.selfDevice.addresses.first ?? "未知"
     }
 
     @Environment(\.openSettings) private var openSettings

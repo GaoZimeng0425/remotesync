@@ -1,7 +1,7 @@
 package dev.local.remotesync.data
 
 /**
- * 连接准入：只放行 Tailscale 网段和回环（SPEC §3.1）。
+ * 连接准入：只放行本机连接方式信任的网段和回环（SPEC §3.1）。
  * 解析规则照着 Darwin 的 inet_pton 写，Mac 端用的就是它：IPv4 允许前导零，IPv6 的 `::` 最多省掉 7 组。
  * 不用 InetAddress.getByName，它对非 IP 文本会去查 DNS。
  */
@@ -11,17 +11,22 @@ object NetPolicy {
         class V6(val bytes: ByteArray) : Address
     }
 
-    fun isAllowed(host: String): Boolean = when (val address = parse(host)) {
+    fun isAllowed(host: String, mode: ConnectionMode): Boolean = when (val address = parse(host)) {
         null -> false
-        is Address.V4 -> isLoopbackV4(address.bytes) || isTailscaleV4(address.bytes)
+        is Address.V4 -> loopbackOrTrustedV4(address.bytes, mode)
         is Address.V6 -> {
             val mapped = mappedV4(address.bytes)
             if (mapped != null) {
-                isLoopbackV4(mapped) || isTailscaleV4(mapped)
+                loopbackOrTrustedV4(mapped, mode)
             } else {
-                isLoopbackV6(address.bytes) || isTailscaleV6(address.bytes)
+                isLoopbackV6(address.bytes) || (mode == ConnectionMode.Tailscale && isTailscaleV6(address.bytes))
             }
         }
+    }
+
+    private fun loopbackOrTrustedV4(v4: ByteArray, mode: ConnectionMode): Boolean = when (mode) {
+        ConnectionMode.Tailscale -> isLoopbackV4(v4) || isTailscaleV4(v4)
+        ConnectionMode.Feilian -> isLoopbackV4(v4) || isPrivateV4(v4)
     }
 
     /**
@@ -47,6 +52,16 @@ object NetPolicy {
             is Address.V6 -> mappedV4(address.bytes) ?: return isTailscaleV6(address.bytes)
         }
         return isTailscaleV4(v4)
+    }
+
+    /** IPv4 私网网段（含 IPv4-mapped 写法）。飞连分给设备的虚拟地址落在公司自己选的私网里，同一个局域网也是这些网段 */
+    fun isPrivateIPv4(host: String): Boolean {
+        val v4 = when (val address = parse(host)) {
+            null -> return false
+            is Address.V4 -> address.bytes
+            is Address.V6 -> mappedV4(address.bytes) ?: return false
+        }
+        return isPrivateV4(v4)
     }
 
     private fun dotted(bytes: ByteArray): String = bytes.joinToString(".") { (it.toInt() and 0xff).toString() }
@@ -192,6 +207,13 @@ object NetPolicy {
 
     /** 100.64.0.0/10 */
     private fun isTailscaleV4(v4: ByteArray): Boolean = v4[0] == 100.toByte() && (v4[1].toInt() and 0xff) in 64..127
+
+    /** 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16 */
+    private fun isPrivateV4(v4: ByteArray): Boolean {
+        val first = v4[0].toInt() and 0xff
+        val second = v4[1].toInt() and 0xff
+        return first == 10 || (first == 172 && second in 16..31) || (first == 192 && second == 168)
+    }
 
     /** fd7a:115c:a1e0::/48 */
     private fun isTailscaleV6(v6: ByteArray): Boolean =

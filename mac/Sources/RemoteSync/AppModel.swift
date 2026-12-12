@@ -55,6 +55,7 @@ final class AppModel {
     let service: ReceiveService
     let pairing: PairingCoordinator
     let screenshots: ScreenshotPicker
+    let announcer: Announcer
     let notice = ArrivalNotice()
 
     private(set) var serverState: ServerState = .stopped
@@ -66,6 +67,9 @@ final class AppModel {
     private(set) var tailscaleError: String?
     /// 读本机的 Tailscale 状态。测试换成定死的，结果才不跟着真机变
     var readTailscale: () async throws -> TailscaleStatus = { try await TailscaleStatus.current() }
+    /// 读本机的网卡地址和当前默认网卡。测试换成定死的
+    var readLocalAddresses: () -> [InterfaceAddress] = LocalAddresses.systemAddresses
+    var readDefaultInterface: () -> String? = LocalAddresses.defaultInterfaceName
     /// 侧栏状态点的刷新间隔
     var tailscalePollInterval = Duration.seconds(30)
     var isAddingPeer = false
@@ -117,15 +121,38 @@ final class AppModel {
         config = ConfigStore(fileURL: paths.configFile, fallbackDeviceName: Self.computerName())
         peers = PeerStore(fileURL: paths.peersFile)
         messages = MessageStore(fileURL: paths.messagesFile)
-        sender = Sender(peers: peers, messages: messages)
+        // 准入和归因都在别的线程上读快照，不能把主线程隔离的 config 塞进 @Sendable 闭包。
+        // bearer 是随 config 一起更新的令牌快照，ownToken 每次发请求时读它此刻的值
+        let mode = config.mode
+        let bearer = config.bearer
+        sender = Sender(peers: peers, messages: messages, ownToken: { bearer.value }, mode: { mode.current })
         service = ReceiveService(config: config, peers: peers, messages: messages, paths: paths)
         pairing = PairingCoordinator()
-        let sessions = ScreenshotSessions()
+        // 取截图和打招呼共用同一份按对端缓存的客户端，不每轮每台新建 URLSession
+        let clients = PeerClientCache(ownToken: { bearer.value })
         screenshots = ScreenshotPicker(
-            list: { peer in try await sessions.client(for: peer).screenshots() },
-            thumbnail: { peer, id in try await sessions.client(for: peer).screenshotThumbnail(id: id) },
-            fetch: { peer, id in try await sessions.client(for: peer).fetchScreenshot(id: id) }
+            list: { peer in try await clients.client(for: peer).screenshots() },
+            thumbnail: { peer, id in try await clients.client(for: peer).screenshotThumbnail(id: id) },
+            fetch: { peer, id in try await clients.client(for: peer).fetchScreenshot(id: id) },
+            mode: { mode.current }
         )
+        announcer = Announcer(
+            peers: peers,
+            currentAddress: {
+                switch mode.current {
+                case .tailscale:
+                    (try? await TailscaleStatus.current())?.selfDevice.addresses
+                        .first { NetPolicy.isIPAddress($0) && !$0.contains(":") }
+                case .feilian:
+                    LocalAddresses.advertised(
+                        LocalAddresses.systemAddresses(),
+                        defaultInterface: LocalAddresses.defaultInterfaceName()
+                    )
+                }
+            },
+            client: { clients.client(for: $0) }
+        )
+        diagnosisProbes = .live(ownToken: { bearer.value })
         selectedPeerID = peers.peers.first?.id
         soundAndBounce = {
             NSApp.requestUserAttention(.informationalRequest)
@@ -167,6 +194,7 @@ final class AppModel {
         await startControlServer()
         await refreshTailscale()
         startTailscalePolling()
+        announcer.start()
     }
 
     // MARK: - 接收
@@ -175,9 +203,10 @@ final class AppModel {
         if let server {
             await server.stop()
         }
+        let mode = config.mode
         let server = HTTPServer(
             receiver: service,
-            options: .init(port: config.config.port, incomingDirectory: paths.incomingDirectory, bearer: config.bearer)
+            options: .init(port: config.config.port, incomingDirectory: paths.incomingDirectory, bearer: config.bearer, mode: { mode.current })
         )
         self.server = server
         do {
@@ -217,15 +246,22 @@ final class AppModel {
 
     // MARK: - 设备
 
-    /// 配对二维码的内容（SPEC §3.6）：本机的 Tailscale IPv4 加接收端口
+    /// 配对二维码的内容（SPEC §3.6）：Tailscale 方式是本机的 Tailscale IPv4，飞连方式是飞连分给这台 Mac 的地址
     var pairCode: PairCode? {
-        guard let status = tailscale,
-              let host = status.selfDevice.addresses.first(where: { NetPolicy.isIPAddress($0) && !$0.contains(":") })
-        else { return nil }
+        let host: String?
+        switch config.config.connectionMode {
+        case .tailscale:
+            host = tailscale?.selfDevice.addresses.first(where: { NetPolicy.isIPAddress($0) && !$0.contains(":") })
+        case .feilian:
+            host = LocalAddresses.advertised(readLocalAddresses(), defaultInterface: readDefaultInterface())
+        }
+        guard let host else { return nil }
         return PairCode(host: host, port: config.config.port, deviceName: config.config.deviceName)
     }
 
     func refreshTailscale() async {
+        // 飞连方式下不跑 tailscale status（SPEC §5.5）：列表、二维码和状态点都不靠它
+        guard config.config.connectionMode == .tailscale else { return }
         do {
             tailscale = try await readTailscale()
             tailscaleError = nil
@@ -238,9 +274,9 @@ final class AppModel {
         }
     }
 
-    /// 侧栏每一行状态点的判断。读不出 Tailscale 时全部不显示
+    /// 侧栏每一行状态点的判断。飞连方式下一律不显示；读不出 Tailscale 时也全部不显示
     func presence(for peer: Peer) -> PeerPresence {
-        guard let tailscale else { return .unknown }
+        guard config.config.connectionMode == .tailscale, let tailscale else { return .unknown }
         return tailscale.presence(forHost: peer.host, addresses: peer.addresses)
     }
 
@@ -371,13 +407,15 @@ final class AppModel {
     private(set) var diagnosis: ConnectionDiagnosis?
     private(set) var isDiagnosing = false
     /// 诊断要问外面的三处。测试换成定死的
-    var diagnosisProbes = Diagnoser.Probes.live()
+    var diagnosisProbes: Diagnoser.Probes
 
     /// 查一台设备能不能连上（SPEC §5.5「设备连接诊断」）。只查不改
     func diagnose(_ peer: Peer) async {
         isDiagnosing = true
         diagnosis = nil
-        let result = await Diagnoser.run(peer: peer, probes: diagnosisProbes)
+        let result = await Diagnoser.run(
+            peer: peer, probes: diagnosisProbes, mode: config.config.connectionMode, addresses: readLocalAddresses()
+        )
         // 查到一半页关了，这一份不留；isDiagnosing 等下次打开时重新置
         guard peerPendingDiagnosis?.id == peer.id else { return }
         diagnosis = result
@@ -507,6 +545,13 @@ final class AppModel {
 
     func setArrivalSoundAndBounce(_ on: Bool) -> String? {
         updateSetting { $0.arrivalSoundAndBounce = on }
+    }
+
+    var connectionMode: ConnectionMode { config.config.connectionMode }
+
+    /// 换连接方式立刻生效：准入读的是快照，不用重启接收服务（SPEC §3.1）
+    func setConnectionMode(_ mode: ConnectionMode) -> String? {
+        updateSetting { $0.connectionMode = mode }
     }
 
     /// 设置里的开关落盘，存不下来时回一句给用户看的话
@@ -677,16 +722,22 @@ private final class ObserverToken: @unchecked Sendable {
     }
 }
 
-/// 取截图的会话按对端缓存，地址、端口或令牌变了才换新的，和 Sender.client(for:) 一个做法
-private final class ScreenshotSessions: @unchecked Sendable {
+/// 按对端缓存的客户端，地址、端口或令牌变了才换新的，和 Sender.client(for:) 一个做法。
+/// 取截图和打招呼（Announcer）共用这一份
+private final class PeerClientCache: @unchecked Sendable {
+    private let ownToken: @Sendable () -> String
     private let state = Mutex([UUID: PeerClient]())
+
+    init(ownToken: @escaping @Sendable () -> String) {
+        self.ownToken = ownToken
+    }
 
     func client(for peer: Peer) -> PeerClient {
         state.withLock { clients in
             if let cached = clients[peer.id], cached.peer == peer {
                 return cached
             }
-            let client = PeerClient(peer: peer)
+            let client = PeerClient(peer: peer, ownToken: ownToken)
             clients[peer.id] = client
             return client
         }

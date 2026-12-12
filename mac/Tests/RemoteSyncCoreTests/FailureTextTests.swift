@@ -114,3 +114,66 @@ struct FailureTextTests {
         #expect(await plain.outcome(of: again) == .failed(reason: Self.generic))
     }
 }
+
+/// 飞连方式下能确切分清的只剩两种（SPEC §5.1）：本机一张私网地址都没有、对方的名字解析不了。
+/// 其余照旧说「无法连接到对方设备…」，网络名跟方式走，不问 tailscale status
+@MainActor
+@Suite struct FeilianFailureTextTests {
+    private static let notConnected = "这台设备没有连上飞连。请先连上飞连再重试"
+    private static let unreachable = "无法连接到对方设备，请确认对方已打开 RemoteSync 且飞连在线"
+
+    private let refused = URLError(.cannotConnectToHost)
+    private let timedOut = URLError(.timedOut)
+    private let lookup = URLError(.cannotFindHost)
+    private let addresses = [InterfaceAddress(name: "utun5", address: "192.168.58.204")]
+
+    @Test func noPrivateAddressMeansFeilianIsNotConnected() {
+        #expect(FailureText.describe(refused, host: "192.168.58.151", status: nil, mode: .feilian, hasPrivateAddress: false) == Self.notConnected)
+        #expect(FailureText.describe(timedOut, host: "192.168.58.151", status: nil, mode: .feilian, hasPrivateAddress: false) == Self.notConnected)
+    }
+
+    @Test func withAPrivateAddressTheNetworkNameFollowsTheMode() {
+        #expect(FailureText.describe(timedOut, host: "192.168.58.151", status: nil, mode: .feilian, hasPrivateAddress: true) == Self.unreachable)
+        #expect(FailureText.describe(refused, host: nil, status: nil, mode: .feilian, hasPrivateAddress: true) == Self.unreachable)
+    }
+
+    @Test func aNameThatCannotBeResolvedMentionsFeilian() {
+        #expect(
+            FailureText.describe(lookup, host: "pad.example.com", status: nil, mode: .feilian, hasPrivateAddress: true)
+                == "解析不了对方的名字「pad.example.com」。请确认这台设备的飞连已连接，再检查地址有没有填对"
+        )
+    }
+
+    /// 飞连方式下发送端不问 tailscale status；一张私网地址都没有就说没连上飞连
+    @Test func theSenderDoesNotAskTailscaleInFeilianMode() async throws {
+        let host = try Harness()
+        let peer = Peer(name: "平板", host: "127.0.0.1", port: 1, token: "peer-token-0123456789-abcdefghij")
+        try host.peers.upsert(peer)
+        let asked = Box(0)
+        let sender = Sender(
+            peers: host.peers, messages: host.messages,
+            tailscale: { asked.value += 1; return nil },
+            mode: { .feilian },
+            localAddresses: { [] }
+        )
+
+        let id = try #require(try sender.sendText("在吗", to: peer.id))
+        #expect(await sender.outcome(of: id) == .failed(reason: Self.notConnected))
+        #expect(asked.value == 0)
+    }
+
+    @Test func aTimeoutWithAPrivateAddressStillBlamesTheConnection() async throws {
+        let host = try Harness()
+        let peer = Peer(name: "平板", host: "127.0.0.1", port: 1, token: "peer-token-0123456789-abcdefghij")
+        try host.peers.upsert(peer)
+        let sender = Sender(
+            peers: host.peers, messages: host.messages,
+            tailscale: { nil },
+            mode: { .feilian },
+            localAddresses: { [InterfaceAddress(name: "utun5", address: "192.168.58.204")] }
+        )
+
+        let id = try #require(try sender.sendText("在吗", to: peer.id))
+        #expect(await sender.outcome(of: id) == .failed(reason: Self.unreachable))
+    }
+}

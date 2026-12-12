@@ -1,5 +1,6 @@
 package dev.local.remotesync.net
 
+import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.Ids
 import dev.local.remotesync.data.NetPolicy
@@ -21,16 +22,22 @@ object Router {
     const val filesPath = "/v1/files"
     const val screenshotsPath = "/v1/screenshots"
 
-    suspend fun handle(request: Request, receiver: Receiver, textLimit: Int = Router.textLimit): Response {
-        val remote = request.remoteAddress?.takeIf(NetPolicy::isAllowed)
-            ?: return Response.error(ProtocolError.ForbiddenNetwork)
+    suspend fun handle(
+        request: Request,
+        receiver: Receiver,
+        textLimit: Int = Router.textLimit,
+        mode: ConnectionMode = ConnectionMode.Tailscale,
+    ): Response {
+        val remote = request.remoteAddress?.takeIf { NetPolicy.isAllowed(it, mode) }
+            ?: return Response.error(ProtocolError.ForbiddenNetwork(mode))
+        val fromToken = request.headers["x-remotesync-from"]
         val thumbnailId = if (request.method == "GET") screenshotId(request.path, "/thumbnail") else null
         val fetchId = if (request.method == "POST") screenshotId(request.path, "/fetch") else null
         return try {
             when {
                 request.method == "GET" && request.path == infoPath -> {
                     authorize(request, receiver)
-                    Response.json(Wire.encode(receiver.info()))
+                    Response.json(Wire.encode(receiver.info(fromToken, remote)))
                 }
 
                 request.method == "POST" && request.path == pairPath ->
@@ -40,30 +47,30 @@ object Router {
                     authorize(request, receiver)
                     val payload = decodeBody<TextPayload>(request, textLimit)
                     if (!Ids.isUuid(payload.id)) throw ProtocolError.BadRequest("内容无法解析")
-                    Response.json(Wire.encode(receiver.receiveText(payload, remote)))
+                    Response.json(Wire.encode(receiver.receiveText(payload, fromToken, remote)))
                 }
 
                 request.method == "POST" && request.path == filesPath -> {
                     authorize(request, receiver)
                     val temporary = request.upload ?: throw ProtocolError.BadRequest("缺少文件内容")
                     val meta = FileMeta.fromHeader(request.headers["x-remotesync-meta"] ?: "")
-                    Response.json(Wire.encode(receiver.receiveFile(meta, temporary, remote)))
+                    Response.json(Wire.encode(receiver.receiveFile(meta, temporary, fromToken, remote)))
                 }
 
                 request.method == "GET" && request.path == screenshotsPath -> {
                     authorize(request, receiver)
-                    Response.json(Wire.encode(ScreenshotPage(receiver.recentScreenshots(remote))))
+                    Response.json(Wire.encode(ScreenshotPage(receiver.recentScreenshots(fromToken, remote))))
                 }
 
                 thumbnailId != null && ScreenshotIds.isValid(thumbnailId) -> {
                     authorize(request, receiver)
-                    val bytes = receiver.screenshotThumbnail(thumbnailId, remote) ?: throw ProtocolError.NotFound
+                    val bytes = receiver.screenshotThumbnail(thumbnailId, fromToken, remote) ?: throw ProtocolError.NotFound
                     Response(200, mapOf("content-type" to "image/jpeg", "content-length" to bytes.size.toString()), bytes)
                 }
 
                 fetchId != null && ScreenshotIds.isValid(fetchId) -> {
                     authorize(request, receiver)
-                    Response.json(Wire.encode(receiver.fetchScreenshot(fetchId, remote)))
+                    Response.json(Wire.encode(receiver.fetchScreenshot(fetchId, fromToken, remote)))
                 }
 
                 else -> throw ProtocolError.NotFound

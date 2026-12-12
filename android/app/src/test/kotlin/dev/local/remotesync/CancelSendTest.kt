@@ -47,8 +47,12 @@ class CancelSendTest {
         scope.cancel()
     }
 
-    /** 这台机器连没连 Tailscale 各处不一样，用例里定死，说法才不随机器变 */
-    private fun senderOf(h: Harness, onTailscale: () -> Boolean? = { true }) = Sender(h.peers, h.messages, h.paths, scope, onTailscale)
+    /** 本机连没连上各处不一样，用例里定死，说法才不随机器变 */
+    private fun senderOf(h: Harness, connected: () -> Boolean? = { true }) = Sender(
+        h.peers, h.messages, h.paths, scope,
+        ownToken = { h.config.config.token },
+        connected = connected,
+    )
 
     /** 起好服务端、配对完成，返回对端 */
     private fun pairUp(host: Harness, sideB: Harness): Peer = runBlocking {
@@ -75,7 +79,7 @@ class CancelSendTest {
         var copy: File? = null
         try {
             val peerA = pairUp(host, sideB)
-            val sender = Sender(sideB.peers, sideB.messages, sideB.paths, CoroutineScope(SupervisorJob() + gated), { true })
+            val sender = Sender(sideB.peers, sideB.messages, sideB.paths, CoroutineScope(SupervisorJob() + gated), connected = { true })
             val message = sender.sendFile(picked(sideB, 1), "排队就取消.bin", "application/octet-stream", peerA.id)
             copy = File(requireNotNull(message.filePath)).parentFile.also { it.setWritable(false, false) }
             sender.cancelSend(message)
@@ -309,7 +313,7 @@ class CancelSendTest {
             val meta = FileMeta(newId(), "file", "没发出去.bin", "application/octet-stream", file.length(), 1)
 
             val thrown = assertThrows(SendFailure.Unreachable::class.java) {
-                runBlocking { PeerClient(peerA).sendFile(meta, file, cancelled = { true }) }
+                runBlocking { PeerClient(peerA, ownToken = sideB.config.config.token).sendFile(meta, file, cancelled = { true }) }
             }
 
             assertEquals("上传已取消", thrown.cause.message)

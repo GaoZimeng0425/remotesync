@@ -1,6 +1,7 @@
 package dev.local.remotesync.net
 
 import dev.local.remotesync.data.AppPaths
+import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.LocalConfigSource
 import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.ProtocolError
@@ -64,8 +65,10 @@ class ReceiveServer(
     private val discardLimit: Long = 16L shl 20,
     /** 没有请求在进行时连接最多留多久。停发的上传要等到这个时间点才真正断开 */
     private val connectionIdle: Duration = 30.seconds,
+    /** 本机此刻的连接方式。生产里每次都读 SettingsStore，换了设置立刻生效，接收服务不用重启（SPEC §3.1） */
+    private val mode: () -> ConnectionMode = { ConnectionMode.Tailscale },
     /** 准入的判词。回环来源一律放行，单测把它换成一律拒绝，才走得到 403 那条路 */
-    private val admits: (String) -> Boolean = NetPolicy::isAllowed,
+    private val admits: (String) -> Boolean = { NetPolicy.isAllowed(it, mode()) },
 ) {
     private val lock = Mutex()
     private var engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
@@ -122,7 +125,7 @@ class ReceiveServer(
         val body = request.receiveChannel()
         // 来源不在准入网段：回 403 就完。剩下的请求体不能交给引擎丢，它丢起来没有上限
         if (!admits(probe.remoteAddress ?: "")) {
-            respond(Response.error(ProtocolError.ForbiddenNetwork))
+            respond(Response.error(ProtocolError.ForbiddenNetwork(mode())))
             discardLeftovers(body)
             return
         }
@@ -158,7 +161,7 @@ class ReceiveServer(
             } else {
                 probe
             }
-            if (request == null) Response.error(ProtocolError.TooLarge) else Router.handle(request, receiver)
+            if (request == null) Response.error(ProtocolError.TooLarge) else Router.handle(request, receiver, mode = mode())
         } finally {
             // 接收方正常收尾会自己把文件挪走；没挪走的（被拒、出错）在这里清掉
             temporary?.delete()

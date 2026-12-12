@@ -45,7 +45,7 @@ struct ScreenshotClientTests {
     private func client() -> PeerClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]
-        return PeerClient(peer: peer, session: URLSession(configuration: configuration))
+        return PeerClient(peer: peer, ownToken: { "" }, session: URLSession(configuration: configuration))
     }
 
     @Test func screenshotsDecodesThePageOnSuccess() async throws {

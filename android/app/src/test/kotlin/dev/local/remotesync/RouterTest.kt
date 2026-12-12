@@ -1,5 +1,6 @@
 package dev.local.remotesync
 
+import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.ErrorResponse
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.InfoResponse
@@ -56,8 +57,12 @@ class RouterTest {
         token: String? = null,
         body: ByteArray? = null,
         host: String? = "100.64.1.1",
+        from: String? = null,
     ): Request {
-        val headers = if (token == null) emptyMap() else mapOf("authorization" to "Bearer $token")
+        val headers = buildMap {
+            if (token != null) put("authorization", "Bearer $token")
+            if (from != null) put("x-remotesync-from", from)
+        }
         return Request(method, path, headers, body = body, remoteAddress = host)
     }
 
@@ -72,6 +77,27 @@ class RouterTest {
         }
     }
 
+    /** 飞连方式下准入跟着换：私网进得来，Tailscale 网段进不来（SPEC §3.1、§6 第 48 条） */
+    @Test
+    fun admissionFollowsTheConnectionMode() = runBlocking {
+        h.registerPeer("192.168.1.5")
+        val fromFeilian = Router.handle(
+            request("GET", Router.infoPath, token = h.config.config.token, host = "192.168.1.5"),
+            h.receiver,
+            mode = ConnectionMode.Feilian,
+        )
+        assertEquals(200, fromFeilian.status)
+
+        val fromTailscaleSegment = Router.handle(
+            request("GET", Router.infoPath, token = h.config.config.token, host = "100.64.1.1"),
+            h.receiver,
+            mode = ConnectionMode.Feilian,
+        )
+        assertEquals(403, fromTailscaleSegment.status)
+        assertEquals("forbidden_network", error(fromTailscaleSegment))
+        assertEquals("只接受来自飞连或局域网的连接", Wire.decode<ErrorResponse>(fromTailscaleSegment.body).message)
+    }
+
     @Test
     fun requiresBearerToken() = runBlocking {
         val variants = listOf(mapOf("authorization" to "Basic abc"), mapOf("authorization" to "Bearer"), emptyMap())
@@ -84,6 +110,7 @@ class RouterTest {
 
     @Test
     fun infoEchoesDeviceName() = runBlocking {
+        h.registerPeer("100.64.1.1")
         val response = Router.handle(request("GET", Router.infoPath, token = h.config.config.token), h.receiver)
         assertEquals(200, response.status)
         assertEquals(InfoResponse(deviceName = "接收方", port = 57_290), Wire.decode<InfoResponse>(response.body))
@@ -154,6 +181,124 @@ class RouterTest {
         assertEquals(1, h.peers.peers.value.size)
         assertEquals("新名字", h.peers.peers.value[0].name)
         assertEquals(token, h.peers.peers.value[0].token)
+    }
+
+    /** 头里的令牌认出了对端、来源是一个没见过的新地址：成功，而且对端挪到新地址，别名和 id 不变（SPEC §3.1） */
+    @Test
+    fun aCorrectFromHeaderMovesThePeerToTheNewAddress() = runBlocking {
+        val peer = h.peers.upsert(
+            Peer(newId(), "对端", "100.64.1.1", 2, Harness.PEER_TOKEN, addresses = listOf("100.64.1.1"), alias = "我的平板"),
+        )
+        val payload = TextPayload(newId(), "text", "换地址了", 1)
+        val response = Router.handle(
+            request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload), host = "192.168.58.204", from = Harness.PEER_TOKEN),
+            h.receiver,
+            mode = ConnectionMode.Feilian,
+        )
+        assertEquals(200, response.status)
+        assertEquals("换地址了", h.messages.received(payload.id)!!.text)
+
+        val stored = h.peers.peer(peer.id)!!
+        assertEquals("192.168.58.204", stored.host)
+        assertEquals(listOf("192.168.58.204"), stored.addresses)
+        assertEquals("我的平板", stored.alias)
+        assertEquals(peer.createdAt, stored.createdAt)
+    }
+
+    /** 被移除的设备还知道令牌，但记录已经没了：401，别的对端记录不动（SPEC §3.1） */
+    @Test
+    fun aRemovedDevicesTokenIsNotAccepted() = runBlocking {
+        val kept = h.registerPeer("100.64.1.1")
+        val payload = TextPayload(newId(), "text", "我已经被移除了", 1)
+        val response = Router.handle(
+            request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload), host = "100.64.9.9", from = "removed-token-0123456789-abcde"),
+            h.receiver,
+        )
+        assertEquals(401, response.status)
+        assertEquals("unauthorized", error(response))
+        assertEquals(listOf(kept), h.peers.peers.value)
+        assertTrue(h.messages.all.isEmpty())
+    }
+
+    /** 头里的令牌是甲的、来源是乙的地址：按甲算，甲的地址跟着挪过来，乙的记录不动（SPEC §3.1） */
+    @Test
+    fun theHeaderIdentifiesThePeerEvenWhenTheSourceAddressBelongsToAnother() = runBlocking {
+        val first = h.peers.upsert(Peer(newId(), "甲", "100.64.1.1", 2, Harness.PEER_TOKEN, addresses = listOf("100.64.1.1")))
+        val second = h.peers.upsert(Peer(newId(), "乙", "100.64.2.2", 2, "second-token-0123456789-abcdefg", addresses = listOf("100.64.2.2")))
+        val payload = TextPayload(newId(), "text", "从乙的地址来", 1)
+        val response = Router.handle(
+            request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload), host = "100.64.2.2", from = Harness.PEER_TOKEN),
+            h.receiver,
+        )
+        assertEquals(200, response.status)
+        assertEquals(first.id, h.messages.received(payload.id)!!.peerId)
+        assertEquals("100.64.2.2", h.peers.peer(first.id)!!.host)
+        assertEquals("乙", h.peers.peer(second.id)!!.name)
+        assertEquals("100.64.2.2", h.peers.peer(second.id)!!.host)
+    }
+
+    /** /v1/info 也要认对端：头对得上就把地址记成新的，头对不上是 401（SPEC §3.1） */
+    @Test
+    fun infoRecognizesThePeerByTheFromHeader() = runBlocking {
+        val peer = h.registerPeer("100.64.1.1")
+        val response = Router.handle(
+            request("GET", Router.infoPath, token = h.config.config.token, host = "100.64.8.8", from = Harness.PEER_TOKEN),
+            h.receiver,
+        )
+        assertEquals(200, response.status)
+        assertEquals("100.64.8.8", h.peers.peer(peer.id)!!.host)
+
+        val stranger = Router.handle(
+            request("GET", Router.infoPath, token = h.config.config.token, host = "100.64.9.9", from = "stranger-token-0123456789-abc"),
+            h.receiver,
+        )
+        assertEquals(401, stranger.status)
+        assertEquals("unauthorized", error(stranger))
+    }
+
+    /** 两个头带反了：Authorization 是发送方自己的、X-RemoteSync-From 是接收方的，令牌校验就过不去（SPEC §3.1） */
+    @Test
+    fun swappedHeadersAreUnauthorized() = runBlocking {
+        h.registerPeer("100.64.1.1")
+        val response = Router.handle(
+            request("GET", Router.infoPath, token = Harness.PEER_TOKEN, host = "100.64.1.1", from = h.config.config.token),
+            h.receiver,
+        )
+        assertEquals(401, response.status)
+        assertEquals("unauthorized", error(response))
+    }
+
+    /** 请求令牌对得上一条已有记录时，确认框那边拿到它才说明这是换了地址的设备；陌生的令牌是 null（SPEC §3.4、§6 第 49 条） */
+    @Test
+    fun pairRequestCarriesTheKnownPeerWhenTheTokenMatchesARecord() = runBlocking {
+        val first = h.peers.upsert(Peer(newId(), "甲", "100.64.1.1", 2, Harness.PEER_TOKEN, addresses = listOf("100.64.1.1")))
+
+        // 甲换了地址，带着原令牌来配对：确认框拿到甲的记录，来源是新地址
+        val call = async {
+            Router.handle(
+                request("POST", Router.pairPath, body = Wire.encode(PairRequest("甲", 2, Harness.PEER_TOKEN)), host = "100.64.8.8"),
+                h.receiver,
+            )
+        }
+        waitUntil { h.pairing.pending.value != null }
+        val pending = h.pairing.pending.value!!
+        assertEquals(first.id, pending.known?.id)
+        assertEquals("100.64.1.1", pending.known?.host)
+        assertEquals("100.64.8.8", pending.remoteAddress)
+        h.pairing.resolve(true)
+        assertEquals(200, call.await().status)
+
+        // 陌生的令牌：known 是 null，确认框里只有名字和来源地址
+        val stranger = async {
+            Router.handle(
+                request("POST", Router.pairPath, body = Wire.encode(PairRequest("陌生人", 2, Tokens.generate())), host = "100.64.9.9"),
+                h.receiver,
+            )
+        }
+        waitUntil { h.pairing.pending.value != null }
+        assertNull(h.pairing.pending.value!!.known)
+        h.pairing.resolve(true)
+        assertEquals(200, stranger.await().status)
     }
 
     @Test
@@ -345,7 +490,7 @@ class PairingCoordinatorTest {
     @Test
     fun resolveReleasesWaitingApprove() = runBlocking {
         val coordinator = PairingCoordinator { true }
-        val decision = async { coordinator.approve(request, "100.64.1.1") }
+        val decision = async { coordinator.approve(request, "100.64.1.1", null) }
         waitUntil { coordinator.pending.value != null }
         assertEquals(request, coordinator.pending.value?.request)
         assertEquals("100.64.1.1", coordinator.pending.value?.remoteAddress)
@@ -357,7 +502,7 @@ class PairingCoordinatorTest {
     @Test
     fun cancellationClearsPending() = runBlocking {
         val coordinator = PairingCoordinator { true }
-        val decision = launch { coordinator.approve(request, "100.64.1.1") }
+        val decision = launch { coordinator.approve(request, "100.64.1.1", null) }
         waitUntil { coordinator.pending.value != null }
         decision.cancelAndJoin()
         waitUntil { coordinator.pending.value == null }
@@ -366,9 +511,9 @@ class PairingCoordinatorTest {
     @Test
     fun secondConcurrentRequestIsBusy() = runBlocking {
         val coordinator = PairingCoordinator { true }
-        val first = async { coordinator.approve(request, "100.64.1.1") }
+        val first = async { coordinator.approve(request, "100.64.1.1", null) }
         waitUntil { coordinator.pending.value != null }
-        val second = runCatching { coordinator.approve(request, "100.64.1.2") }.exceptionOrNull()
+        val second = runCatching { coordinator.approve(request, "100.64.1.2", null) }.exceptionOrNull()
         assertTrue(second.toString(), second is ProtocolError.Busy)
         coordinator.resolve(false)
         assertFalse(first.await())
@@ -378,10 +523,10 @@ class PairingCoordinatorTest {
     fun backgroundAppCannotAskTheUser() = runBlocking {
         var foreground = false
         val coordinator = PairingCoordinator { foreground }
-        val refusal = runCatching { coordinator.approve(request, "100.64.1.1") }.exceptionOrNull()
+        val refusal = runCatching { coordinator.approve(request, "100.64.1.1", null) }.exceptionOrNull()
         assertTrue(refusal.toString(), refusal is ProtocolError.NotInForeground)
         foreground = true
-        val decision = async { coordinator.approve(request, "100.64.1.1") }
+        val decision = async { coordinator.approve(request, "100.64.1.1", null) }
         waitUntil { coordinator.pending.value != null }
         coordinator.resolve(true)
         assertTrue(decision.await())
@@ -413,6 +558,53 @@ class PeerStoreTest {
         assertEquals("第二次查到了", store.peers.value[0].name)
         assertEquals("pad.ts.net", store.peers.value[0].host)
         assertEquals("b", store.peerByAddress("100.64.1.1")?.token)
+    }
+
+    /** 同一台设备换了地址再来配对：列表还是一条，名字地址端口照新的换，id、createdAt、别名留着，地址只有新的（SPEC §3.4） */
+    @Test
+    fun rePairingWithTheSameTokenReplacesAddressAndName() {
+        val store = PeerStore(file)
+        val created = 1_733_300_000_000
+        val previous = store.upsert(
+            Peer(
+                id = "fixed-id", name = "旧名字", host = "100.64.1.1", port = 2,
+                token = "same-token-0123456789-abcdefgh", addresses = listOf("100.64.1.1"),
+                alias = "我的平板", createdAt = created,
+            ),
+        )
+        val stored = store.upsert(Peer(newId(), "新名字", "192.168.58.151", 3, "same-token-0123456789-abcdefgh", addresses = listOf("192.168.58.151")))
+        assertEquals(1, store.peers.value.size)
+        assertEquals(previous.id, stored.id)
+        assertEquals("新名字", stored.name)
+        assertEquals("192.168.58.151", stored.host)
+        assertEquals(3, stored.port)
+        assertEquals(listOf("192.168.58.151"), stored.addresses)
+        assertEquals(created, stored.createdAt)
+        assertEquals("我的平板", stored.alias)
+    }
+
+    /** 查找分两步（SPEC §3.4）：甲带着原令牌从乙的旧地址来配对，更新的是甲；乙一字不动，列表还是两条 */
+    @Test
+    fun upsertFindsByTokenBeforeAddress() {
+        val store = PeerStore(file)
+        val first = store.upsert(
+            Peer(newId(), "甲", "192.168.1.10", 2, "token-a-0123456789-abcdefgh", addresses = listOf("192.168.1.10"), alias = "甲的别名"),
+        )
+        val second = store.upsert(
+            Peer(newId(), "乙", "192.168.58.7", 3, "token-b-0123456789-abcdefgh", addresses = listOf("192.168.58.7")),
+        )
+        // 飞连的地址池把乙的旧地址 192.168.58.7 分给了甲，甲带着 tA 从这个地址来配对
+        val stored = store.upsert(
+            Peer(newId(), "甲", "192.168.58.7", 4, "token-a-0123456789-abcdefgh", addresses = listOf("192.168.58.7")),
+        )
+        assertEquals(2, store.peers.value.size)
+        assertEquals(first.id, stored.id)
+        assertEquals("甲", stored.name)
+        assertEquals("192.168.58.7", stored.host)
+        assertEquals(4, stored.port)
+        assertEquals("甲的别名", stored.alias)
+        // 乙的记录一个字都不变
+        assertEquals(second, store.peers.value.first { it.id == second.id })
     }
 
     @Test

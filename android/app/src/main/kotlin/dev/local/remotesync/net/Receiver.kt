@@ -35,9 +35,9 @@ import java.nio.file.StandardCopyOption
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** 配对时替用户做决定的人。实现方负责弹确认框；界面不在前台就抛 NotInForeground。 */
+/** 配对时替用户做决定的人。实现方负责弹确认框；界面不在前台就抛 NotInForeground。[known] 是请求令牌对得上的已有记录，没有是 null。 */
 interface PairApprover {
-    suspend fun approve(request: PairRequest, remoteAddress: String): Boolean
+    suspend fun approve(request: PairRequest, remoteAddress: String, known: Peer?): Boolean
 }
 
 /** 接收方的业务逻辑：鉴权、配对、把文字和文件变成会话里的消息 */
@@ -66,10 +66,18 @@ class Receiver(
 
     private val pairing = Mutex()
 
-    fun info(): InfoResponse = InfoResponse(deviceName = config.config.deviceName, port = config.config.port)
+    /** 回本机信息。/v1/info 也要认对端（SPEC §3.1） */
+    fun info(fromToken: String?, remoteAddress: String): InfoResponse {
+        identify(fromToken, remoteAddress)
+        return InfoResponse(deviceName = config.config.deviceName, port = config.config.port)
+    }
 
     fun authorize(token: String): Boolean =
         Tokens.constantTimeEquals(Tokens.normalize(token), config.config.token)
+
+    /** 认对端（SPEC §3.1）：先认 X-RemoteSync-From 里的令牌，认不出再按来源地址。两条路都不中就是 401 */
+    private fun identify(fromToken: String?, remoteAddress: String): Peer =
+        peers.identify(fromToken, remoteAddress) ?: throw ProtocolError.Unauthorized
 
     suspend fun pair(request: PairRequest, remoteAddress: String): PairResponse {
         if (!pairing.tryLock()) throw ProtocolError.Busy
@@ -78,8 +86,10 @@ class Receiver(
                 throw ProtocolError.BadRequest("配对信息不完整")
             }
             val approver = pairApprover ?: throw ProtocolError.NotInForeground
+            // 请求里的令牌和一条已有记录相同，就是配对过的设备换了地址（SPEC §3.4）：确认框要把新旧地址都说出来
+            val known = peers.peerByToken(request.token)
             val approved = try {
-                withTimeout(pairTimeout) { approver.approve(request, remoteAddress) }
+                withTimeout(pairTimeout) { approver.approve(request, remoteAddress, known) }
             } catch (timeout: TimeoutCancellationException) {
                 throw ProtocolError.PairTimeout
             }
@@ -106,11 +116,11 @@ class Receiver(
         }
     }
 
-    suspend fun receiveText(payload: TextPayload, remoteAddress: String): Receipt {
+    suspend fun receiveText(payload: TextPayload, fromToken: String?, remoteAddress: String): Receipt {
         if (!Ids.isUuid(payload.id)) throw ProtocolError.BadRequest("内容无法解析")
         if (payload.kind != "text" || payload.text.isEmpty()) throw ProtocolError.BadRequest("文字消息为空")
         // 先认对端再去重：被移除的设备即使重发旧消息也拿不到回执
-        val peer = peers.peerByAddress(remoteAddress) ?: throw ProtocolError.Unauthorized
+        val peer = identify(fromToken, remoteAddress)
         val id = Ids.canonical(payload.id)
         messages.existingReceipt(id)?.let { return it }
         val message = Message(
@@ -127,9 +137,9 @@ class Receiver(
         return messages.existingReceipt(id) ?: message.receipt
     }
 
-    suspend fun receiveFile(meta: FileMeta, temporary: File, remoteAddress: String): Receipt {
+    suspend fun receiveFile(meta: FileMeta, temporary: File, fromToken: String?, remoteAddress: String): Receipt {
         meta.validate()
-        val peer = peers.peerByAddress(remoteAddress) ?: throw ProtocolError.Unauthorized
+        val peer = identify(fromToken, remoteAddress)
         val id = Ids.canonical(meta.id)
         messages.existingReceipt(id)?.let { return it }
         val directory = File(paths.receivedDirectory, id)
@@ -160,20 +170,20 @@ class Receiver(
         return messages.existingReceipt(id) ?: message.receipt
     }
 
-    suspend fun recentScreenshots(remoteAddress: String): List<Screenshot> {
-        peers.peerByAddress(remoteAddress) ?: throw ProtocolError.Unauthorized
+    suspend fun recentScreenshots(fromToken: String?, remoteAddress: String): List<Screenshot> {
+        identify(fromToken, remoteAddress)
         if (!screenshotsEnabled()) throw ProtocolError.ScreenshotsOff
         return screenshotSource?.recent().orEmpty()
     }
 
-    suspend fun screenshotThumbnail(id: String, remoteAddress: String): ByteArray? {
-        peers.peerByAddress(remoteAddress) ?: throw ProtocolError.Unauthorized
+    suspend fun screenshotThumbnail(id: String, fromToken: String?, remoteAddress: String): ByteArray? {
+        identify(fromToken, remoteAddress)
         if (!screenshotsEnabled()) throw ProtocolError.ScreenshotsOff
         return screenshotSource?.thumbnail(id)
     }
 
-    suspend fun fetchScreenshot(id: String, remoteAddress: String): FetchResponse {
-        val peer = peers.peerByAddress(remoteAddress) ?: throw ProtocolError.Unauthorized
+    suspend fun fetchScreenshot(id: String, fromToken: String?, remoteAddress: String): FetchResponse {
+        val peer = identify(fromToken, remoteAddress)
         if (!screenshotsEnabled()) throw ProtocolError.ScreenshotsOff
         val screenshot = screenshotSource?.find(id) ?: throw ProtocolError.NotFound
         val send = sendScreenshot ?: throw ProtocolError.InternalError("取截图没有准备好")

@@ -28,8 +28,14 @@ import java.net.URL
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** 向一个已配对的对端发请求的 HTTP 客户端 */
-class PeerClient(val peer: Peer) {
+/** 向一个已配对的对端发请求的 HTTP 客户端。[ownToken] 是这台设备自己的令牌，发出去的请求靠它让对端认出我们（SPEC §3.1） */
+class PeerClient(
+    val peer: Peer,
+    private val ownToken: String,
+    /** 打招呼专用的短超时：取消救不了阻塞读，一轮要 5 秒上下结束只能让 socket 自己先断（SPEC §4.3） */
+    private val connectTimeout: Duration = 15.seconds,
+    private val readTimeout: Duration = requestTimeout,
+) {
     suspend fun fetchInfo(): InfoResponse =
         exchange(open(peer.host, peer.port, "GET", Router.infoPath, requestTimeout), null).decode()
 
@@ -77,13 +83,15 @@ class PeerClient(val peer: Peer) {
         AddressInput.problem(host, port)?.let { throw SendFailure.Transport("地址「$host」或端口 $port 不合法，请检查后重试。") }
         val connection = URL("http://${Peer.bracketed(host)}:$port$path").openConnection() as HttpURLConnection
         connection.requestMethod = method
-        connection.connectTimeout = 15.seconds.inWholeMilliseconds.toInt()
-        connection.readTimeout = timeout.inWholeMilliseconds.toInt()
+        connection.connectTimeout = connectTimeout.inWholeMilliseconds.toInt()
+        connection.readTimeout = minOf(timeout, readTimeout).inWholeMilliseconds.toInt()
         // 对端地址不会跳转，跟着跳只会把令牌带给别人
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         if (method == "POST") connection.doOutput = true
         if (peer.token.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer ${peer.token}")
+        // 配对没有这一头，其余的都带；对端按它认出这台设备（SPEC §3.1）
+        if (ownToken.isNotEmpty()) connection.setRequestProperty("X-RemoteSync-From", ownToken)
         return connection
     }
 

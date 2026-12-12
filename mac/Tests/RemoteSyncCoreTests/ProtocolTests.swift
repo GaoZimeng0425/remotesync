@@ -64,7 +64,7 @@ import Testing
         "fd7a:115c:a1e0::1%en0", " 100.64.0.1 ", "0:0:0:0:0:ffff:100.109.120.118",
     ])
     func allowsTailscaleAndLoopback(host: String) {
-        #expect(NetPolicy.isAllowed(host: host))
+        #expect(NetPolicy.isAllowed(host: host, mode: .tailscale))
     }
 
     @Test(arguments: [
@@ -73,7 +73,26 @@ import Testing
         "[fd7a:115c:a1e0::1]:57290", "100.64.0.1:57290",
     ])
     func rejectsEverythingElse(host: String) {
-        #expect(!NetPolicy.isAllowed(host: host))
+        #expect(!NetPolicy.isAllowed(host: host, mode: .tailscale))
+    }
+
+    /// 飞连放行的是 IPv4 私网加回环（SPEC §3.1），含 IPv4-mapped IPv6 按 IPv4 判
+    @Test(arguments: [
+        "10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.255", "192.168.0.1", "192.168.255.255",
+        "::ffff:192.168.1.5", "172.28.96.60", "192.168.58.204", "192.168.58.151", "127.0.0.1", "::1",
+    ])
+    func feilianModeAllowsPrivateNetworksAndLoopback(host: String) {
+        #expect(NetPolicy.isAllowed(host: host, mode: .feilian))
+    }
+
+    /// 两档互斥：Tailscale 网段、链路本地、公网、域名在飞连档一律不放行
+    @Test(arguments: [
+        "9.255.255.255", "11.0.0.0", "172.15.255.255", "172.32.0.0", "192.167.1.1", "192.169.1.1",
+        "::ffff:100.64.0.1", "100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::1", "169.254.1.1",
+        "8.8.8.8", "example.com", "",
+    ])
+    func feilianModeRejectsEverythingOutsideThePrivateRanges(host: String) {
+        #expect(!NetPolicy.isAllowed(host: host, mode: .feilian))
     }
 
     @Test(arguments: [
@@ -175,7 +194,7 @@ import Testing
     @Test func invalidAddressIsAnErrorNotACrash() async throws {
         let broken = Peer(name: "x", host: "my mac", port: -5, token: "t")
         #expect(broken.baseURL == nil)
-        await #expect(throws: SendFailure.self) { try await PeerClient(peer: broken).fetchInfo() }
+        await #expect(throws: SendFailure.self) { try await PeerClient(peer: broken, ownToken: { "" }).fetchInfo() }
         await #expect(throws: SendFailure.self) { try await PeerClient.pair(host: "my mac", port: 57_290, announcing: LocalConfig(deviceName: "甲")) }
     }
 }

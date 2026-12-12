@@ -1,16 +1,17 @@
 import Foundation
 
 public enum NetPolicy {
-    public static func isAllowed(host: String) -> Bool {
+    /// 两档互斥（SPEC §3.1）：都放行回环，Tailscale 档只放 Tailscale 网段，飞连档只放 IPv4 私网
+    public static func isAllowed(host: String, mode: ConnectionMode) -> Bool {
         guard let address = parse(host) else { return false }
         switch address {
         case .v4(let bytes):
-            return isLoopbackV4(bytes) || isTailscaleV4(bytes)
+            return isLoopbackV4(bytes) || (mode == .tailscale ? isTailscaleV4(bytes) : isPrivateV4(bytes))
         case .v6(let bytes):
             if let mapped = IPv4.mapped(from: bytes) {
-                return isLoopbackV4(mapped) || isTailscaleV4(mapped)
+                return isLoopbackV4(mapped) || (mode == .tailscale ? isTailscaleV4(mapped) : isPrivateV4(mapped))
             }
-            return isLoopbackV6(bytes) || isTailscaleV6(bytes)
+            return isLoopbackV6(bytes) || (mode == .tailscale && isTailscaleV6(bytes))
         }
     }
 
@@ -91,5 +92,19 @@ public enum NetPolicy {
     /// fd7a:115c:a1e0::/48
     private static func isTailscaleV6(_ v6: [UInt8]) -> Bool {
         Array(v6[0 ... 5]) == [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]
+    }
+
+    /// 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16。飞连分给设备的虚拟地址取在公司自己选的私网网段里
+    private static func isPrivateV4(_ v4: [UInt8]) -> Bool {
+        v4[0] == 10 || (v4[0] == 172 && (16 ... 31).contains(v4[1])) || (v4[0] == 192 && v4[1] == 168)
+    }
+
+    /// 一张地址是不是私网 IPv4；IPv4-mapped IPv6 按 IPv4 判，纯 IPv6 永远不是
+    public static func isPrivateIPv4(_ raw: String) -> Bool {
+        switch parse(raw) {
+        case .v4(let bytes): isPrivateV4(bytes)
+        case .v6(let bytes): IPv4.mapped(from: bytes).map(isPrivateV4) ?? false
+        case nil: false
+        }
     }
 }

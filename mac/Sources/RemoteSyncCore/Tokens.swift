@@ -14,6 +14,11 @@ public final class BearerToken: Sendable {
         token.withLock { $0 = newToken }
     }
 
+    /// 此刻的令牌。随 config 一起更新，读它不用碰主线程
+    public var value: String {
+        token.withLock { $0 }
+    }
+
     public func accepts(_ candidate: String?) -> Bool {
         guard let candidate else { return false }
         return Tokens.constantTimeEquals(Tokens.normalize(candidate), token.withLock { $0 })

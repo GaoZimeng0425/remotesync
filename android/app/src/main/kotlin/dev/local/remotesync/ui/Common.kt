@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -66,6 +67,9 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -434,6 +438,62 @@ fun SwitchRow(
             Text(caption, style = Type.caption, color = Palette.textSecondary, modifier = Modifier.padding(top = 2.dp))
         }
         Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+/** 二选一行（SPEC §5.5）：标题和说明在上面，下面并排两个玻璃胶囊，各是一个选项。点哪个选哪个，整行瞬变 */
+@Composable
+fun <T> ChoiceRow(
+    title: String,
+    caption: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .glass(Metrics.rowCardShape)
+            .padding(Metrics.rowCardInner),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column {
+            Text(title, style = Type.body, color = Palette.textPrimary)
+            Text(caption, style = Type.caption, color = Palette.textSecondary, modifier = Modifier.padding(top = 2.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            options.forEach { (value, label) ->
+                val isSelected = value == selected
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(Metrics.secondaryButtonHeight)
+                        .then(
+                            if (isSelected) {
+                                Modifier.clip(CircleShape).glassFill(Palette.glassPill)
+                                    .border(1.dp, Palette.selectedHighlight, CircleShape)
+                            } else {
+                                Modifier.pillGlass()
+                            },
+                        )
+                        // 胶囊自己是一个单选项，读屏念的是这一行的标题加选项的名字
+                        .semantics { contentDescription = "$title，$label" }
+                        .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(value) })
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        style = Type.secondaryButton,
+                        color = if (isSelected) Palette.textPrimary else Palette.textSecondary,
+                        maxLines = 1,
+                        // 选项的名字已经在胶囊的 contentDescription 里，文字不再单独进读屏，免得念两遍
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -10,7 +10,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.local.remotesync.Graph
 import dev.local.remotesync.data.AddressInput
+import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FailureText
+import dev.local.remotesync.data.LinkAddresses
 import dev.local.remotesync.data.LocalConfig
 import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageKind
@@ -19,7 +21,6 @@ import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.PeerAlias
 import dev.local.remotesync.data.PeerRemoval
-import dev.local.remotesync.data.TailscaleLink
 import dev.local.remotesync.data.TransferSample
 import dev.local.remotesync.data.displayName
 import dev.local.remotesync.data.exportFile
@@ -61,7 +62,11 @@ data class PeerRow(val peer: Peer, val latest: Message?)
 /** 弹给用户看的一句话：做成了什么、还剩什么没做干净 */
 data class ActionNotice(val title: String, val text: String)
 
-class AppViewModel(private val graph: Graph) : ViewModel() {
+class AppViewModel(
+    private val graph: Graph,
+    /** 本机网卡上的地址。生产里现读系统，测试里注入定死的 */
+    private val links: () -> LinkAddresses = { LinkAddresses.read(graph.app) },
+) : ViewModel() {
     val peers: StateFlow<List<Peer>> = graph.peers.peers
     val settings: StateFlow<LocalConfig> = graph.settings.configFlow
     val serverState: StateFlow<ServerState> = graph.server.state
@@ -69,6 +74,7 @@ class AppViewModel(private val graph: Graph) : ViewModel() {
     val progress: StateFlow<Map<String, TransferSample>> = graph.sender.progress
     val screenshotsAllowed: StateFlow<Boolean> = graph.settings.screenshotsAllowed
     val enterToSend: StateFlow<Boolean> = graph.settings.enterToSend
+    val connectionMode: StateFlow<ConnectionMode> = graph.settings.connectionMode
 
     // 附件按会话分桶：为甲挑的文件不会跟着切到乙的会话里被发出去
     private val attachmentBuckets = MutableStateFlow<Map<String, List<PendingAttachment>>>(emptyMap())
@@ -139,7 +145,9 @@ class AppViewModel(private val graph: Graph) : ViewModel() {
                 selectedPeerId.value = stored.id
                 pairedCount.value++
             } catch (broken: Exception) {
-                pairingError.value = if (broken is SendFailure) FailureText.describe(broken, host = host) else "无法发起配对：$broken"
+                pairingError.value =
+                    if (broken is SendFailure) FailureText.describe(broken, host = host, mode = graph.settings.connectionMode.value)
+                    else "无法发起配对：$broken"
             } finally {
                 isPairing.value = false
             }
@@ -451,12 +459,19 @@ class AppViewModel(private val graph: Graph) : ViewModel() {
 
     fun setEnterToSend(allowed: Boolean) = graph.settings.setEnterToSend(allowed)
 
+    fun setConnectionMode(mode: ConnectionMode) = graph.settings.setConnectionMode(mode)
+
     /** 有没有读照片的权限。没有它取截图的端点用不了 */
     fun canReadPhotos(): Boolean = PhotoPermission.granted(graph.app)
 
-    /** 本机在 Tailscale 网络里的地址，设置页提示用户对方该填什么 */
-    fun ownAddresses(): List<String> =
-        TailscaleLink.addresses().map { Peer.bracketed(NetPolicy.canonicalAddress(it)) + ":" + settings.value.port }
+    /** 本机在当前连接方式下的地址，设置页提示用户对方该填什么。飞连方式下是先隧道后局域网的那一个（SPEC §3.6） */
+    fun ownAddresses(): List<String> {
+        val addresses = when (graph.settings.connectionMode.value) {
+            ConnectionMode.Tailscale -> links().tailscale
+            ConnectionMode.Feilian -> listOfNotNull(links().advertised)
+        }
+        return addresses.map { Peer.bracketed(NetPolicy.canonicalAddress(it)) + ":" + settings.value.port }
+    }
 
     private fun copyIntoPending(uri: Uri): PendingAttachment? = try {
         val resolver = graph.app.contentResolver

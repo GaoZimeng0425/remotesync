@@ -1,8 +1,9 @@
 import Foundation
 
 /// 配对时替用户做决定的人。实现方负责弹确认框；界面不在前台就抛 notInForeground。
+/// [known] 是请求里的令牌对上的已有记录（SPEC §3.4）：同一台设备换了地址再来，确认框要把这件事讲清楚
 public protocol PairApprover: Sendable {
-    func approve(_ request: PairRequest, from remote: RemoteHost) async throws -> Bool
+    func approve(_ request: PairRequest, from remote: RemoteHost, known: Peer?) async throws -> Bool
 }
 
 @MainActor
@@ -39,8 +40,9 @@ public final class ReceiveService: Receiving {
         self.paths = paths
     }
 
-    public func info() async -> InfoResponse {
-        InfoResponse(deviceName: config.config.deviceName, port: config.config.port)
+    public func info(from remote: RemoteHost) async throws -> InfoResponse {
+        _ = try peers.peer(senderToken: remote.senderToken, from: remote.address)
+        return InfoResponse(deviceName: config.config.deviceName, port: config.config.port)
     }
 
     public func authorize(_ token: String) async -> Bool {
@@ -56,7 +58,9 @@ public final class ReceiveService: Receiving {
         guard let approver = pairApprover else { throw ProtocolError.notInForeground }
         pendingPairing = true
         defer { pendingPairing = false }
-        guard try await withTimeout(pairTimeout, operation: { try await approver.approve(request, from: remote) }) else {
+        // 令牌和一条记录相同就是同一台设备换了地址，确认框拿它把话说清楚（SPEC §3.4）
+        let known = peers.peer(matchingToken: request.token)
+        guard try await withTimeout(pairTimeout, operation: { try await approver.approve(request, from: remote, known: known) }) else {
             throw ProtocolError.declined
         }
         var host = NetPolicy.canonicalAddress(remote.address)
@@ -79,7 +83,7 @@ public final class ReceiveService: Receiving {
     public func receiveText(_ payload: TextPayload, from remote: RemoteHost) async throws -> Receipt {
         guard payload.kind == "text", !payload.text.isEmpty else { throw ProtocolError.badRequest("文字消息为空") }
         // 先认对端再去重：被移除的设备即使重发旧消息也拿不到回执
-        guard let peer = peers.peer(matchingAddress: remote.address) else { throw ProtocolError.unauthorized }
+        let peer = try peers.peer(senderToken: remote.senderToken, from: remote.address)
         if let existing = messages.existingReceipt(id: payload.id) { return existing }
         let message = Message(
             id: payload.id,
@@ -97,7 +101,7 @@ public final class ReceiveService: Receiving {
 
     public func receiveFile(_ meta: FileMeta, at temporaryURL: URL, from remote: RemoteHost) async throws -> Receipt {
         try meta.validate()
-        guard let peer = peers.peer(matchingAddress: remote.address) else { throw ProtocolError.unauthorized }
+        let peer = try peers.peer(senderToken: remote.senderToken, from: remote.address)
         if let existing = messages.existingReceipt(id: meta.id) { return existing }
         let directory = paths.receivedDirectory.appending(path: meta.id.uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -177,6 +181,8 @@ public final class PairingCoordinator: PairApprover {
         public let id = UUID()
         public var request: PairRequest
         public var remote: RemoteHost
+        /// 请求里的令牌对上的已有记录，没有是 nil（SPEC §3.4）。确认框按它选第二句话
+        public var known: Peer?
     }
 
     public private(set) var pending: Pending?
@@ -185,12 +191,12 @@ public final class PairingCoordinator: PairApprover {
 
     public init() {}
 
-    public func approve(_ request: PairRequest, from remote: RemoteHost) async throws -> Bool {
+    public func approve(_ request: PairRequest, from remote: RemoteHost, known: Peer? = nil) async throws -> Bool {
         guard pending == nil else { throw ProtocolError.busy }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 self.continuation = continuation
-                pending = Pending(request: request, remote: remote)
+                pending = Pending(request: request, remote: remote, known: known)
                 onPending?()
             }
         } onCancel: {

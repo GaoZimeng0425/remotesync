@@ -3,16 +3,21 @@ import Synchronization
 
 public struct PeerClient: Sendable {
     public let peer: Peer
+    /// 这台设备此刻的令牌，进请求头 `X-RemoteSync-From` 让对方认出自己（SPEC §3.1）。
+    /// 是闭包：每次发请求时读，重新生成令牌后发出去的就是新的
+    public let ownToken: @Sendable () -> String
     private let session: URLSession
 
-    public init(peer: Peer) {
+    public init(peer: Peer, ownToken: @escaping @Sendable () -> String) {
         self.peer = peer
+        self.ownToken = ownToken
         session = URLSession(configuration: Self.makeConfiguration())
     }
 
     /// 单测里换会话用
-    init(peer: Peer, session: URLSession) {
+    init(peer: Peer, ownToken: @escaping @Sendable () -> String, session: URLSession) {
         self.peer = peer
+        self.ownToken = ownToken
         self.session = session
     }
 
@@ -144,7 +149,8 @@ public struct PeerClient: Sendable {
         ))
     }
 
-    private static func request(for peer: Peer, path: String, timeout: TimeInterval? = nil) throws -> URLRequest {
+    /// internal 是给单测看的：配对那一发不带 X-RemoteSync-From，就由这里担保
+    static func request(for peer: Peer, path: String, timeout: TimeInterval? = nil) throws -> URLRequest {
         guard let url = peer.baseURL?.appending(path: path) else {
             throw SendFailure.transport("地址「\(peer.host)」或端口 \(peer.port) 不合法，请检查后重试。")
         }
@@ -158,7 +164,13 @@ public struct PeerClient: Sendable {
     }
 
     private func request(for path: String, timeout: TimeInterval? = nil) throws -> URLRequest {
-        try Self.request(for: peer, path: path, timeout: timeout)
+        var request = try Self.request(for: peer, path: path, timeout: timeout)
+        // 放在实例方法里，配对那一发（走静态的 request）就不带这个头；值现读，令牌换了立刻跟上
+        let token = ownToken()
+        if !token.isEmpty {
+            request.setValue(token, forHTTPHeaderField: "X-RemoteSync-From")
+        }
+        return request
     }
 
     private func send<R: Decodable>(_ request: URLRequest, as type: R.Type) async throws -> R {

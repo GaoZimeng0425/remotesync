@@ -47,12 +47,16 @@ class EndToEndTest {
         scope.cancel()
     }
 
-    /** 这台机器连没连 Tailscale 各处不一样，用例里定死，说法才不随机器变 */
-    private fun senderOf(h: Harness, onTailscale: () -> Boolean? = { true }) = Sender(h.peers, h.messages, h.paths, scope, onTailscale)
+    /** 这台机器连没连上各处不一样，用例里定死，说法才不随机器变 */
+    private fun senderOf(h: Harness, connected: () -> Boolean? = { true }) = Sender(
+        h.peers, h.messages, h.paths, scope,
+        ownToken = { h.config.config.token },
+        connected = connected,
+    )
 
-    /** 本机没连 Tailscale 时失败原因要说本机，免得人跑去折腾对方 */
+    /** 本机没连上时失败原因要说本机，免得人跑去折腾对方 */
     @Test
-    fun failureSaysSoWhenThisDeviceIsNotOnTailscale() = runBlocking {
+    fun failureSaysSoWhenThisDeviceIsNotConnected() = runBlocking {
         val host = Harness("甲")
         try {
             val port = host.startServer().port!!
@@ -89,7 +93,7 @@ class EndToEndTest {
             val accepted = pairing.await()
             assertEquals(PairResponse("甲", port, host.config.config.token), accepted)
 
-            val clientB = PeerClient(Peer(newId(), "甲", "127.0.0.1", port, accepted.token))
+            val clientB = PeerClient(Peer(newId(), "甲", "127.0.0.1", port, accepted.token), ownToken = configB.token)
             val text = TextPayload(newId(), "text", "来自乙的问候", 1)
             val receipt = clientB.sendText(text)
             val receivedText = host.messages.received(text.id)!!
@@ -266,6 +270,71 @@ class EndToEndTest {
             host.stop()
             host.cleanup()
             sideB.cleanup()
+        }
+    }
+
+    /**
+     * 发出去的请求带 X-RemoteSync-From，值是自己的令牌，Authorization 是对端的（SPEC §3.1）。
+     * 对端记录挂在另一个地址上，来源是回环：只有这一头认得出，认出以后地址也跟着挪过来
+     */
+    @Test
+    fun senderRequestsIdentifyThemselvesWithTheirOwnToken() = runBlocking {
+        val host = Harness("甲")
+        try {
+            val a = host.startServer()
+            val senderToken = "sender-token-0123456789-abcdefghij"
+            val moved = host.peers.upsert(
+                Peer(newId(), "乙", "100.64.1.1", 2, senderToken, addresses = listOf("100.64.1.1")),
+            )
+            val client = PeerClient(
+                Peer(newId(), "甲", "127.0.0.1", a.port!!, host.config.config.token),
+                ownToken = senderToken,
+            )
+            val text = TextPayload(newId(), "text", "带头的问候", 1)
+            client.sendText(text)
+            assertEquals("带头的问候", host.messages.received(text.id)!!.text)
+
+            // 对端认出的是乙，地址换成了这次的来源，别名以外的身份不变
+            val stored = host.peers.peer(moved.id)!!
+            assertEquals("127.0.0.1", stored.host)
+            assertEquals(listOf("127.0.0.1"), stored.addresses)
+            assertEquals("乙", stored.name)
+        } finally {
+            host.stop()
+            host.cleanup()
+        }
+    }
+
+    /** 配对那一下既不带 X-RemoteSync-From 也不带 Authorization：两个头都是配好对以后的请求才有的（SPEC §3.1） */
+    @Test
+    fun pairingCarriesNoSenderTokenHeader() = runBlocking {
+        val peerServer = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).apply {
+            soTimeout = 10_000
+            receiveBufferSize = 1 shl 20
+        }
+        try {
+            // 配对挂在别的线程上：accept 会阻塞测试线程，挂在本协程派发器上的 async 就没机会跑了
+            val pairing = scope.async { PeerClient.pair("127.0.0.1", peerServer.localPort, LocalConfig("乙", 1, Tokens.generate())) }
+            peerServer.accept().use { connection ->
+                connection.soTimeout = 10_000
+                val head = StringBuilder()
+                val input = connection.getInputStream()
+                while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+                assertFalse("配对不该带 X-RemoteSync-From", head.contains("x-remotesync-from", ignoreCase = true))
+                assertFalse("配对也不该带 Authorization", head.contains("authorization:", ignoreCase = true))
+                assertTrue("配对请求头里要有 Content-Type：$head", head.contains("Content-Type:", ignoreCase = true))
+                val reply = Wire.encode(PairResponse("甲", 1, Tokens.generate()))
+                val output = connection.getOutputStream()
+                output.write(
+                    ("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${reply.size}\r\n\r\n")
+                        .toByteArray(Charsets.US_ASCII),
+                )
+                output.write(reply)
+                output.flush()
+            }
+            assertEquals("甲", pairing.await().deviceName)
+        } finally {
+            peerServer.close()
         }
     }
 
@@ -448,6 +517,8 @@ class EndToEndTest {
             val a = host.startServer()
             val base = "http://127.0.0.1:${a.port}"
             val token = host.config.config.token
+            // /v1/info 也要认对端：这台 Mac 配过对，来源是回环
+            host.registerPeer("127.0.0.1")
 
             assertEquals(401, http("GET", "$base${Router.infoPath}").status)
             assertEquals("unauthorized", Wire.decode<ErrorResponse>(http("GET", "$base${Router.infoPath}").body).error)

@@ -1,6 +1,7 @@
 package dev.local.remotesync
 
 import dev.local.remotesync.data.AppPaths
+import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.LocalConfig
 import dev.local.remotesync.data.LocalConfigSource
@@ -112,11 +113,12 @@ class Harness(deviceName: String = "接收方", messages: MemoryArchive = Memory
         discardLimit: Long = 16L shl 20,
         connectionIdle: Duration = 30.seconds,
         port: Int = 0,
-        admission: (String) -> Boolean = NetPolicy::isAllowed,
+        mode: ConnectionMode = ConnectionMode.Tailscale,
+        admission: (String) -> Boolean = { NetPolicy.isAllowed(it, mode) },
     ): ReceiveServer {
         // 端口默认传 0 由系统分配，免得和真实实例抢默认端口
         config.config = config.config.copy(port = port)
-        val started = ReceiveServer(config, receiver, paths, maxFileBytes, idleTimeout, discardLimit, connectionIdle, admission)
+        val started = ReceiveServer(config, receiver, paths, maxFileBytes, idleTimeout, discardLimit, connectionIdle, { mode }, admission)
         started.start()
         started.port?.let { config.config = config.config.copy(port = it) }
         server = started
@@ -149,14 +151,14 @@ suspend fun waitUntil(what: String = "条件", timeout: Duration = 15.seconds, c
 }
 
 class ScriptedApprover(private val decision: Boolean) : PairApprover {
-    override suspend fun approve(request: PairRequest, remoteAddress: String) = decision
+    override suspend fun approve(request: PairRequest, remoteAddress: String, known: Peer?) = decision
 }
 
 class RecordingApprover(private val decision: Boolean) : PairApprover {
-    val calls = java.util.Collections.synchronizedList(ArrayList<Pair<PairRequest, String>>())
+    val calls = java.util.Collections.synchronizedList(ArrayList<Triple<PairRequest, String, Peer?>>())
 
-    override suspend fun approve(request: PairRequest, remoteAddress: String): Boolean {
-        calls.add(request to remoteAddress)
+    override suspend fun approve(request: PairRequest, remoteAddress: String, known: Peer?): Boolean {
+        calls.add(Triple(request, remoteAddress, known))
         return decision
     }
 }

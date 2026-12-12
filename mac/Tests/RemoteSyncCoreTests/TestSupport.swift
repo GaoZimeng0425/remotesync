@@ -53,19 +53,19 @@ struct Harness {
 
 struct ScriptedApprover: PairApprover {
     let decision: Bool
-    func approve(_ request: PairRequest, from remote: RemoteHost) async throws -> Bool { decision }
+    func approve(_ request: PairRequest, from remote: RemoteHost, known: Peer?) async throws -> Bool { decision }
 }
 
 final class RecordingApprover: PairApprover, @unchecked Sendable {
-    private(set) var calls: [(PairRequest, RemoteHost)] = []
+    private(set) var calls: [(PairRequest, RemoteHost, Peer?)] = []
     let decision: Bool
 
     init(decision: Bool) {
         self.decision = decision
     }
 
-    func approve(_ request: PairRequest, from remote: RemoteHost) async throws -> Bool {
-        calls.append((request, remote))
+    func approve(_ request: PairRequest, from remote: RemoteHost, known: Peer?) async throws -> Bool {
+        calls.append((request, remote, known))
         return decision
     }
 }

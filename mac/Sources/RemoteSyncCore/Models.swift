@@ -173,6 +173,19 @@ public enum AddressInput {
     }
 }
 
+/// 连接方式（SPEC §3.1）：这台设备放行哪些来源。每台设备各选各的，不上线
+public enum ConnectionMode: String, Codable, CaseIterable, Sendable, Hashable {
+    case tailscale
+    case feilian
+
+    public var title: String {
+        switch self {
+        case .tailscale: "Tailscale"
+        case .feilian: "飞连"
+        }
+    }
+}
+
 public struct LocalConfig: Codable, Sendable, Hashable {
     public static let defaultPort = 57_290
 
@@ -181,22 +194,25 @@ public struct LocalConfig: Codable, Sendable, Hashable {
     public var token: String
     public var enterToSend: Bool = false
     public var arrivalSoundAndBounce: Bool = true
+    public var connectionMode: ConnectionMode = .tailscale
 
     public init(
         deviceName: String,
         port: Int = LocalConfig.defaultPort,
         token: String = Tokens.generate(),
         enterToSend: Bool = false,
-        arrivalSoundAndBounce: Bool = true
+        arrivalSoundAndBounce: Bool = true,
+        connectionMode: ConnectionMode = .tailscale
     ) {
         self.deviceName = deviceName
         self.port = port
         self.token = token
         self.enterToSend = enterToSend
         self.arrivalSoundAndBounce = arrivalSoundAndBounce
+        self.connectionMode = connectionMode
     }
 
-    /// 旧配置没有 enterToSend 和 arrivalSoundAndBounce 这两个键。解不出来 ConfigStore 会当成没有配置、把令牌换掉，已配对的设备就全失效了
+    /// 旧配置没有 enterToSend、arrivalSoundAndBounce、connectionMode 这几个键。解不出来 ConfigStore 会当成没有配置、把令牌换掉，已配对的设备就全失效了
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         deviceName = try container.decode(String.self, forKey: .deviceName)
@@ -204,5 +220,9 @@ public struct LocalConfig: Codable, Sendable, Hashable {
         token = try container.decode(String.self, forKey: .token)
         enterToSend = try container.decodeIfPresent(Bool.self, forKey: .enterToSend) ?? false
         arrivalSoundAndBounce = try container.decodeIfPresent(Bool.self, forKey: .arrivalSoundAndBounce) ?? true
+        // 键不在、值不是字符串（比如写成了数字）、原始值不认识，都按 tailscale，
+        // 不能让整份配置解不出来、把令牌换掉
+        let rawConnectionMode = (try? container.decodeIfPresent(String.self, forKey: .connectionMode)) ?? nil
+        connectionMode = rawConnectionMode.flatMap(ConnectionMode.init(rawValue:)) ?? .tailscale
     }
 }

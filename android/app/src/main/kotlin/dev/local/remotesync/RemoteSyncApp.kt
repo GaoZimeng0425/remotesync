@@ -13,6 +13,7 @@ import dev.local.remotesync.data.SqliteMessageStore
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.media.MediaStoreScreenshots
 import dev.local.remotesync.media.PhotoPermission
+import dev.local.remotesync.net.Announcer
 import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.ReceiveServer
 import dev.local.remotesync.net.Receiver
@@ -52,8 +53,17 @@ class Graph(context: Context) {
     private val foregroundActivities = AtomicInteger()
     val pairing = PairingCoordinator { foregroundActivities.get() > 0 }
     val receiver = Receiver(settings, peers, messages, paths).apply { pairApprover = pairing }
-    val server = ReceiveServer(settings, receiver, paths)
-    val sender = Sender(peers, messages, paths, scope)
+    val server = ReceiveServer(settings, receiver, paths, mode = { settings.connectionMode.value })
+    val sender = Sender(
+        peers,
+        messages,
+        paths,
+        scope,
+        ownToken = { settings.config.token },
+        connectionMode = { settings.connectionMode.value },
+        context = app,
+    )
+    val announcer = Announcer(peers, ownToken = { settings.config.token })
 
     init {
         // 取截图的三个端点靠这三样干活，sender 建好了才能接
@@ -93,6 +103,11 @@ class Graph(context: Context) {
 
     fun stop() {
         scope.launch { server.stop() }
+    }
+
+    /** 打招呼一轮（SPEC §4.3）。前台服务被拉起和默认网络恢复时各调一次，失败不用管 */
+    fun announce() {
+        scope.launch { announcer.announce() }
     }
 
     /** 改了端口之后调用 */

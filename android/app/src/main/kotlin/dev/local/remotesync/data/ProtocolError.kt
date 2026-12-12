@@ -10,7 +10,16 @@ import java.net.UnknownHostException
  */
 sealed class ProtocolError(val status: Int, val code: String, override val message: String) : Exception(message) {
     data object Unauthorized : ProtocolError(401, "unauthorized", "配对已失效")
-    data object ForbiddenNetwork : ProtocolError(403, "forbidden_network", "只接受来自 Tailscale 网络的连接")
+
+    /** 说明按本机的连接方式给（SPEC §5.1） */
+    class ForbiddenNetwork(mode: ConnectionMode) : ProtocolError(
+        403,
+        "forbidden_network",
+        when (mode) {
+            ConnectionMode.Tailscale -> "只接受来自 Tailscale 网络的连接"
+            ConnectionMode.Feilian -> "只接受来自飞连或局域网的连接"
+        },
+    )
     data object Declined : ProtocolError(403, "declined", "对方拒绝了配对")
     data object NotInForeground : ProtocolError(409, "not_in_foreground", "对方需要先打开 RemoteSync")
     data object Busy : ProtocolError(409, "busy", "对方正忙")
@@ -39,14 +48,28 @@ sealed class SendFailure(detail: String) : Exception(detail) {
 }
 
 object FailureText {
-    /** 把任意错误翻成一句给用户看的话。[host] 是对端记的地址。[onTailscale] 是这台设备连没连着 Tailscale，null 表示没看 */
-    fun describe(error: Throwable, host: String? = null, onTailscale: Boolean? = null): String = when (error) {
-        is SendFailure -> describe(error, host, onTailscale)
+    /**
+     * 把任意错误翻成一句给用户看的话。[host] 是对端记的地址。[mode] 是本机当前的连接方式，
+     * [connected] 是这台设备在这个方式下连没连上，null 表示没看。
+     * Tailscale 方式下每一句和从前逐字一样（SPEC §5.1）
+     */
+    fun describe(
+        error: Throwable,
+        host: String? = null,
+        connected: Boolean? = null,
+        mode: ConnectionMode = ConnectionMode.Tailscale,
+    ): String = when (error) {
+        is SendFailure -> describe(error, host, connected, mode)
         is ProtocolError -> error.message
-        else -> transport(error, host, onTailscale)
+        else -> transport(error, host, connected, mode)
     }
 
-    fun describe(failure: SendFailure, host: String? = null, onTailscale: Boolean? = null): String = when (failure) {
+    fun describe(
+        failure: SendFailure,
+        host: String? = null,
+        connected: Boolean? = null,
+        mode: ConnectionMode = ConnectionMode.Tailscale,
+    ): String = when (failure) {
         is SendFailure.Rejected -> when (failure.code ?: codeForStatus(failure.status)) {
             "unauthorized" -> "配对已失效，请重新配对"
             "declined" -> "对方拒绝了配对"
@@ -57,7 +80,7 @@ object FailureText {
             else -> failure.message?.let { "对方拒绝了请求：$it" } ?: "对方拒绝了请求"
         }
         is SendFailure.Transport -> failure.detail
-        is SendFailure.Unreachable -> transport(failure.cause, host, onTailscale)
+        is SendFailure.Unreachable -> transport(failure.cause, host, connected, mode)
         is SendFailure.IncompleteReply -> failure.detail
     }
 
@@ -68,16 +91,27 @@ object FailureText {
         else -> null
     }
 
-    /** 连接层面没走通。能确切分清的三件事说清楚：这台设备没连上 Tailscale、对方的名字解析不了、等回话等超时。其余的不猜 */
-    private fun transport(error: Throwable, host: String?, onTailscale: Boolean?): String {
+    /** 网络名夹在中文句子里的写法：Tailscale 前后带空格，飞连不带 */
+    private fun ConnectionMode.inlineName(): String = when (this) {
+        ConnectionMode.Tailscale -> " Tailscale "
+        ConnectionMode.Feilian -> "飞连"
+    }
+
+    /** 连接层面没走通。能确切分清的三件事说清楚：这台设备没连上、对方的名字解析不了、等回话等超时。其余的不猜 */
+    private fun transport(error: Throwable, host: String?, connected: Boolean?, mode: ConnectionMode): String {
         val chain = generateSequence(error) { it.cause }.take(8).toList()
-        if (onTailscale == false) return "这台设备没有连上 Tailscale。请先打开 Tailscale 再重试"
+        if (connected == false) {
+            return when (mode) {
+                ConnectionMode.Tailscale -> "这台设备没有连上 Tailscale。请先打开 Tailscale 再重试"
+                ConnectionMode.Feilian -> "这台设备没有连上飞连。请先连上飞连再重试"
+            }
+        }
         if (chain.any { it is UnknownHostException }) {
             val name = host?.let { "「$it」" }.orEmpty()
-            return "解析不了对方的名字$name。请确认这台设备的 Tailscale 已连接，再检查地址有没有填对"
+            return "解析不了对方的名字$name。请确认这台设备的${mode.inlineName()}已连接，再检查地址有没有填对"
         }
-        if (chain.any { it is SocketTimeoutException }) return "等待对方设备响应超时，请确认对方已打开 RemoteSync 且 Tailscale 在线"
-        if (chain.any { it is IOException }) return "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
+        if (chain.any { it is SocketTimeoutException }) return "等待对方设备响应超时，请确认对方已打开 RemoteSync 且${mode.inlineName()}在线"
+        if (chain.any { it is IOException }) return "无法连接到对方设备，请确认对方已打开 RemoteSync 且${mode.inlineName()}在线"
         val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
         return "发送失败：$detail"
     }

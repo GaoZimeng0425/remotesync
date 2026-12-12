@@ -108,11 +108,19 @@ check "未知接口的错误码" "$(curl -s -H "Authorization: Bearer $TOKEN" $B
 TS_IP="$(tailscale ip -4 2>/dev/null || true)"
 if [ -n "$TS_IP" ]; then
   TS_BASE="http://$TS_IP:$PORT"
-  check "经本机 Tailscale 地址读取信息" "$(curl -s -o /dev/null -m 5 -w '%{http_code}' -H "Authorization: Bearer $TOKEN" $TS_BASE/v1/info)" "200"
   STRANGER_ID="$(uuidgen | tr 'A-Z' 'a-z')"
   STRANGER_BODY="$(python3 -c "import json; print(json.dumps({'id':'$STRANGER_ID','kind':'text','text':'没配对的来源','createdAt':1733300000000}, ensure_ascii=False))")"
   check "未配对的来源发消息被拒" \
     "$(curl -s -o /dev/null -m 5 -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$STRANGER_BODY" $TS_BASE/v1/messages)" "401"
+  # /v1/info 也要认对端（SPEC §3.1）：带着发送方令牌头来，来源地址是新的，对端记录跟着挪过去
+  check "经本机 Tailscale 地址读取信息" \
+    "$(curl -s -o /dev/null -m 5 -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "X-RemoteSync-From: $PEER_TOKEN" $TS_BASE/v1/info)" "200"
+  check "对端记录跟到了新的地址" \
+    "$(python3 -c "import json; print(json.load(open('$DATA/peers.json'))[0]['host'])")" "$TS_IP"
+  # 再打一次回环的招呼把记录挪回来，后面的检查还按回环地址认这条对端
+  curl -s -m 5 -H "Authorization: Bearer $TOKEN" -H "X-RemoteSync-From: $PEER_TOKEN" "$BASE/v1/info" > /dev/null
+  check "对端记录又跟了回来" \
+    "$(python3 -c "import json; print(json.load(open('$DATA/peers.json'))[0]['host'])")" "127.0.0.1"
 else
   say "SKIP  本机没有 Tailscale 地址，跳过 Tailscale 来源检查"
 fi

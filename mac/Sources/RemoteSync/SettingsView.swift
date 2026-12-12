@@ -93,6 +93,23 @@ struct SettingsView: View {
                         model.revealReceivedFolder()
                     }
                 }
+                // 连接方式决定地址行显示什么，两行要挨着（SPEC §5.5）
+                Picker("连接方式", selection: Binding(
+                    get: { model.connectionMode },
+                    set: {
+                        if let failure = model.setConnectionMode($0) {
+                            message = failure
+                        }
+                    }
+                )) {
+                    ForEach(ConnectionMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text("选飞连时，两台设备都连着飞连，或者在同一个局域网里，就能互发。换过来以后要重新扫码配对一次。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 LabeledContent("这台 Mac 的地址") {
                     HStack(spacing: 6) {
                         Text(selfAddress)
@@ -162,7 +179,12 @@ struct SettingsView: View {
     }
 
     private var selfAddress: String {
-        model.tailscale?.selfDevice.dnsName ?? model.tailscale?.selfDevice.addresses.first ?? ""
+        switch model.connectionMode {
+        case .tailscale:
+            model.tailscale?.selfDevice.dnsName ?? model.tailscale?.selfDevice.addresses.first ?? ""
+        case .feilian:
+            LocalAddresses.advertised(model.readLocalAddresses(), defaultInterface: model.readDefaultInterface()) ?? ""
+        }
     }
 
     @State private var applyFailure: String?

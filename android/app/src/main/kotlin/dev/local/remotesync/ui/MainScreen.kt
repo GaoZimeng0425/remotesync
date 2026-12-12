@@ -54,6 +54,7 @@ import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageKind
 import dev.local.remotesync.data.MessageState
+import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.displayName
 import dev.local.remotesync.net.PairingCoordinator
@@ -168,9 +169,19 @@ fun MainScreen(viewModel: AppViewModel, openRequest: OpenRequest?, onOpenRequest
     }
 
     pending?.let {
+        // 令牌对得上已有记录就是配对过的设备换了地址（SPEC §3.4）：第二句换成新旧地址的说明。
+        // 地址用规范形式，双栈监听下 IPv4 来源带着 ::ffff: 前缀，不原样给用户看（SPEC §5.5）
+        val address = NetPolicy.canonicalAddress(it.remoteAddress)
+        val text = if (it.known == null) {
+            "来自 $address。同意后双方可以互发文字和文件。"
+        } else {
+            "来自 $address。它之前和这台设备配对过，" +
+                "地址从 ${it.known.host} 变成了 $address。" +
+                "同意后按新的地址更新它，会话记录和别名都留着。"
+        }
         ConfirmDialog(
             title = "「${it.request.deviceName}」请求配对",
-            text = "来自 ${it.remoteAddress}。同意后双方可以互发文字和文件。",
+            text = text,
             confirmText = "同意",
             onConfirm = { viewModel.resolvePairing(true) },
             onDismiss = { viewModel.resolvePairing(false) },

@@ -47,6 +47,16 @@ TOKEN="$(tablet run-as $PKG cat shared_prefs/settings.xml | grep -o '<string nam
 [ -n "$TOKEN" ] || { say "FAIL  读不到平板上的令牌。release 包不允许 run-as，要用调试包"; exit 1; }
 pass "平板的 Tailscale 地址 $TS_IP，应用进程 $PID"
 
+# 认对端用的令牌：peers.json 里第一条记录存的是对方的令牌，对方发请求时它就是 X-RemoteSync-From（SPEC §3.1）。
+# 一台对端都没有时它留空，后面靠它跳过要认对端的三项检查
+PEER_TOKEN="$(tablet run-as $PKG cat files/peers.json 2>/dev/null | tr -d '\r' | python3 -c '
+import json, sys
+try:
+    peers = json.load(sys.stdin)
+except Exception:
+    peers = []
+print(peers[0]["token"] if peers else "")' || true)"
+
 # probe <说明> <期望状态码> <curl 参数…>
 probe() {
   local what="$1" expected="$2"; shift 2
@@ -58,12 +68,16 @@ json() { curl -s -m 10 "$@" | python3 -c 'import json,sys; print(json.load(sys.s
 probe "无令牌被拒" 401 "$BASE/v1/info"
 probe "错令牌被拒" 401 -H 'Authorization: Bearer wrong-token-0123456789-abcdefghijklmnop' "$BASE/v1/info"
 check "无令牌的错误码" "$(json "$BASE/v1/info")" "unauthorized"
-check "带令牌的本机信息" \
-  "$(curl -s -m 10 -H "Authorization: Bearer $TOKEN" "$BASE/v1/info" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["app"], d["protocol"], d["port"])')" \
-  "remotesync 1 $PORT"
-check "信息接口的内容类型" \
-  "$(curl -s -m 10 -D - -o /dev/null -H "Authorization: Bearer $TOKEN" "$BASE/v1/info" | tr -d '\r' | awk 'tolower($1) == "content-type:" {sub(/^[^:]*: */, ""); print; exit}')" \
-  "application/json; charset=utf-8"
+if [ -n "$PEER_TOKEN" ]; then
+  check "带令牌的本机信息" \
+    "$(curl -s -m 10 -H "Authorization: Bearer $TOKEN" -H "X-RemoteSync-From: $PEER_TOKEN" "$BASE/v1/info" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["app"], d["protocol"], d["port"])')" \
+    "remotesync 1 $PORT"
+  check "信息接口的内容类型" \
+    "$(curl -s -m 10 -D - -o /dev/null -H "Authorization: Bearer $TOKEN" -H "X-RemoteSync-From: $PEER_TOKEN" "$BASE/v1/info" | tr -d '\r' | awk 'tolower($1) == "content-type:" {sub(/^[^:]*: */, ""); print; exit}')" \
+    "application/json; charset=utf-8"
+else
+  say "SKIP  平板上没有已配对的对端，「带令牌的本机信息」「信息接口的内容类型」和后面的「被拒之后仍能读信息」跳过：/v1/info 现在还要认对端"
+fi
 probe "未知接口" 404 -H "Authorization: Bearer $TOKEN" "$BASE/v1/nope"
 check "未知接口的错误码" "$(json -H "Authorization: Bearer $TOKEN" "$BASE/v1/nope")" "not_found"
 
@@ -91,7 +105,9 @@ META="$(python3 -c "import json,base64; print(base64.b64encode(json.dumps({'id':
 probe "错令牌传文件被拒" 401 -X POST -H 'Authorization: Bearer wrong-token-0123456789-abcdefghijklmnop' -H "X-RemoteSync-Meta: $META" --data-binary "@$WORK/upload.bin" "$BASE/v1/files"
 probe "无令牌传文件被拒" 401 -X POST -H "X-RemoteSync-Meta: $META" --data-binary "@$WORK/upload.bin" "$BASE/v1/files"
 check "Incoming 没有残留" "$(tablet run-as $PKG ls -A files/incoming | tr -d '\r' | wc -l | tr -d ' ')" "0"
-probe "被拒之后仍能读信息" 200 -H "Authorization: Bearer $TOKEN" "$BASE/v1/info"
+if [ -n "$PEER_TOKEN" ]; then
+  probe "被拒之后仍能读信息" 200 -H "Authorization: Bearer $TOKEN" -H "X-RemoteSync-From: $PEER_TOKEN" "$BASE/v1/info"
+fi
 
 # Mac 与平板在同一个局域网时，从局域网地址过去应当被准入挡住
 if [ -n "$LAN_IP" ] && curl -s -o /dev/null -m 4 "http://$LAN_IP:$PORT/v1/info" 2>/dev/null; then

@@ -43,7 +43,7 @@ import Testing
         let accepted = try await pairing.value
         #expect(accepted == PairResponse(deviceName: "甲", port: a.port, token: host.config.config.token))
 
-        let clientB = PeerClient(peer: Peer(name: "甲", host: "127.0.0.1", port: a.port, token: accepted.token))
+        let clientB = PeerClient(peer: Peer(name: "甲", host: "127.0.0.1", port: a.port, token: accepted.token), ownToken: { configB.token })
         let text = TextPayload(text: "来自乙的问候")
         let receipt = try await clientB.sendText(text)
         let receivedText = try #require(host.messages.find(id: text.id))
@@ -142,7 +142,7 @@ import Testing
         let a = try await startServer(host)
         defer { Task { await a.server.stop() } }
         try host.peers.upsert(Peer(name: "乙", host: "127.0.0.1", port: 1, token: "乙的令牌"))
-        let clientB = PeerClient(peer: Peer(name: "甲", host: "127.0.0.1", port: a.port, token: host.config.config.token))
+        let clientB = PeerClient(peer: Peer(name: "甲", host: "127.0.0.1", port: a.port, token: host.config.config.token), ownToken: { "" })
 
         let fileURL = makeTempDirectory().appending(path: "旧文档.pdf")
         try Data(repeating: 7, count: 4096).write(to: fileURL)
@@ -271,6 +271,8 @@ import Testing
         let a = try await startServer(host)
         defer { Task { await a.server.stop() } }
         let base = "http://127.0.0.1:\(a.port)"
+        // /v1/info 也要认对端：回环上这条对端就是「不带头、来源地址对得上」的那条路
+        try host.peers.upsert(Peer(name: "乙", host: "127.0.0.1", port: 1, token: Tokens.generate()))
 
         var info = URLRequest(url: try #require(URL(string: "\(base)/v1/info")))
         #expect(try await send(info).status == 401)

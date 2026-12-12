@@ -43,8 +43,17 @@ class ScreenshotRoutesTest {
         h.registerPeer("100.64.1.1")
     }
 
-    private fun request(method: String, path: String, token: String? = h.config.config.token, host: String? = "100.64.1.1"): Request {
-        val headers = if (token == null) emptyMap() else mapOf("authorization" to "Bearer $token")
+    private fun request(
+        method: String,
+        path: String,
+        token: String? = h.config.config.token,
+        host: String? = "100.64.1.1",
+        from: String? = null,
+    ): Request {
+        val headers = buildMap {
+            if (token != null) put("authorization", "Bearer $token")
+            if (from != null) put("x-remotesync-from", from)
+        }
         return Request(method, path, headers, remoteAddress = host)
     }
 
@@ -206,6 +215,24 @@ class ScreenshotRoutesTest {
     private fun on() {
         screenshotsAllowed = true
         photoPermissionGranted = true
+    }
+
+    /** 三个端点也按 X-RemoteSync-From 认对端：头对得上就把对端挪到新地址（SPEC §3.1、§3.4） */
+    @Test
+    fun `截图端点也按头里的令牌认对端`() {
+        on()
+
+        for ((method, path) in listOf(
+            "GET" to Router.screenshotsPath,
+            "GET" to "/v1/screenshots/9/thumbnail",
+            "POST" to "/v1/screenshots/9/fetch",
+        )) {
+            val response = handle(request(method, path, host = "100.64.8.8", from = Harness.PEER_TOKEN))
+            assertEquals("「$path」", 200, response.status)
+        }
+        val stored = h.peers.peerByAddress("100.64.8.8")!!
+        assertEquals("100.64.8.8", stored.host)
+        assertEquals(listOf("100.64.8.8"), stored.addresses)
     }
 
     private class FakeSource(

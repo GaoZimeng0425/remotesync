@@ -22,31 +22,75 @@ class PeerStore(val file: File) {
 
     fun peer(id: String): Peer? = state.value.firstOrNull { it.id == id }
 
-    /** 按连接来源认对端：来源是 IP 时按规范形式比较，对上的可能是它的地址，也可能是它登记过的任一 Tailscale IP */
+    /** 按连接来源认对端：来源是 IP 时按规范形式比较，对上的可能是它的地址，也可能是它登记过的任一地址 */
     fun peerByAddress(address: String): Peer? = state.value.firstOrNull { peer ->
         NetPolicy.sameAddress(peer.host, address) || peer.addresses.any { NetPolicy.sameAddress(it, address) }
     }
 
+    /** 按发送方自报的令牌认对端（SPEC §3.1 的 X-RemoteSync-From）。逐条常量时间比较，不用 == */
+    fun peerByToken(token: String): Peer? = state.value.firstOrNull { Tokens.constantTimeEquals(it.token, token) }
+
     /**
-     * 同一地址只留一条；重新配对会更新名字与令牌。返回最终留下的那条。
-     * 地址相同的判据放宽到 IP：一次配对记的是 MagicDNS 名、另一次记的是 IP 时也认作同一台
+     * 认对端（SPEC §3.1）：先看请求头里发送方自报的令牌，对上哪条记录就是那台；
+     * 来源地址它自己也不认得时，把它的地址挪成这次的来源（飞连的地址每次重连都会变）。
+     * 没带这个头或者对不上，再按来源地址找。两条路都不中返回 null
+     */
+    fun identify(fromToken: String?, remoteAddress: String): Peer? {
+        if (!fromToken.isNullOrBlank()) {
+            val peer = peerByToken(fromToken.trim())
+            if (peer != null) {
+                val known = NetPolicy.sameAddress(peer.host, remoteAddress) ||
+                    peer.addresses.any { NetPolicy.sameAddress(it, remoteAddress) }
+                if (!known) reattach(peer.id, remoteAddress)
+                return peer
+            }
+        }
+        return peerByAddress(remoteAddress)
+    }
+
+    /** 把一台对端的地址挪成新地址：host 和 addresses 都换成规范形式的新地址，落盘（SPEC §3.1） */
+    fun reattach(id: String, address: String): Unit = synchronized(lock) {
+        val canonical = NetPolicy.canonicalAddress(address)
+        val index = state.value.indexOfFirst { it.id == id }
+        if (index < 0) return@synchronized
+        val next = state.value.toMutableList()
+        next[index] = next[index].copy(host = canonical, addresses = listOf(canonical))
+        persist(next)
+        state.value = next
+    }
+
+    /**
+     * 同一台设备只留一条；重新配对会更新名字与令牌。返回最终留下的那条。
+     * 查找分两步（SPEC §3.4）：先在全部记录里按令牌找，找不到再按地址找。
+     * 合在一起找的话，列表里第一条地址碰巧命中的记录会吞掉换了地址的那台（飞连的地址池会复用旧地址）。
+     * 令牌命中就是同一台重新配对：host、port、name、addresses 照新的换，id、createdAt、别名留着；
+     * 地址命中的判据放宽到 IP：一次配对记的是 MagicDNS 名、另一次记的是 IP 时也认作同一台，
+     * 两边知道的 IP 都留下，之后换一种地址配对也还认得
      */
     fun upsert(peer: Peer): Peer = synchronized(lock) {
         val host = Peer.normalized(peer.host)
-        val index = state.value.indexOfFirst { existing ->
-            Peer.normalized(existing.host) == host || peer.addresses.any { address ->
-                NetPolicy.sameAddress(existing.host, address) ||
-                    existing.addresses.any { NetPolicy.sameAddress(it, address) }
+        val tokenIndex = state.value.indexOfFirst { Tokens.constantTimeEquals(it.token, peer.token) }
+        val index = if (tokenIndex >= 0) {
+            tokenIndex
+        } else {
+            state.value.indexOfFirst { existing ->
+                Peer.normalized(existing.host) == host || peer.addresses.any { address ->
+                    NetPolicy.sameAddress(existing.host, address) ||
+                        existing.addresses.any { NetPolicy.sameAddress(it, address) }
+                }
             }
         }
         val stored = if (index < 0) {
             peer
         } else {
             val previous = state.value[index]
-            // 两边知道的 IP 都留下，之后换一种地址配对也还认得
-            val known = previous.addresses.toMutableSet().also { it.addAll(peer.addresses) }
-            if (NetPolicy.isIPAddress(previous.host)) known += NetPolicy.canonicalAddress(previous.host)
-            peer.copy(id = previous.id, createdAt = previous.createdAt, addresses = known.sorted(), alias = previous.alias)
+            if (tokenIndex >= 0) {
+                peer.copy(id = previous.id, createdAt = previous.createdAt, alias = previous.alias)
+            } else {
+                val known = previous.addresses.toMutableSet().also { it.addAll(peer.addresses) }
+                if (NetPolicy.isIPAddress(previous.host)) known += NetPolicy.canonicalAddress(previous.host)
+                peer.copy(id = previous.id, createdAt = previous.createdAt, addresses = known.sorted(), alias = previous.alias)
+            }
         }
         val next = state.value.toMutableList()
         if (index < 0) next += stored else next[index] = stored

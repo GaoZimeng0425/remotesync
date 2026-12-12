@@ -1,6 +1,7 @@
 package dev.local.remotesync
 
 import dev.local.remotesync.data.AddressInput
+import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FileName
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.Ids
@@ -98,7 +99,7 @@ class NetPolicyTest {
             "127.0.0.1", "::1", "::ffff:100.109.120.118", "::ffff:646d:7876", "[fd7a:115c:a1e0::1]",
             "fd7a:115c:a1e0::1%en0", " 100.64.0.1 ", "0:0:0:0:0:ffff:100.109.120.118",
         )
-        for (host in allowed) assertTrue(host, NetPolicy.isAllowed(host))
+        for (host in allowed) assertTrue(host, NetPolicy.isAllowed(host, ConnectionMode.Tailscale))
     }
 
     @Test
@@ -108,7 +109,28 @@ class NetPolicyTest {
             "fd7a:115c:a1e1::1", "fd00::1", "fe80::1", "example.ts.net", "localhost", "0.0.0.0",
             "[fd7a:115c:a1e0::1]:57290", "100.64.0.1:57290",
         )
-        for (host in rejected) assertFalse(host, NetPolicy.isAllowed(host))
+        for (host in rejected) assertFalse(host, NetPolicy.isAllowed(host, ConnectionMode.Tailscale))
+    }
+
+    /** 飞连放行私网和回环。边界点对着 10/8、172.16/12、192.168/16 三段（SPEC §3.1） */
+    @Test
+    fun feilianModeAllowsPrivateNetworksAndLoopback() {
+        val allowed = listOf(
+            "10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.255", "192.168.0.1", "192.168.255.255",
+            "::ffff:192.168.1.5", "172.28.96.60", "192.168.58.204", "192.168.58.151", "127.0.0.1", "::1",
+        )
+        for (host in allowed) assertTrue(host, NetPolicy.isAllowed(host, ConnectionMode.Feilian))
+    }
+
+    /** 飞连不放行 Tailscale 网段，两档互斥；169.254 和公网也进不来 */
+    @Test
+    fun feilianModeRejectsEverythingOutsidePrivateNetworks() {
+        val rejected = listOf(
+            "9.255.255.255", "11.0.0.0", "172.15.255.255", "172.32.0.0", "192.167.1.1", "192.169.1.1",
+            "::ffff:100.64.0.1", "100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::1", "169.254.1.1",
+            "8.8.8.8", "example.com", "",
+        )
+        for (host in rejected) assertFalse(host, NetPolicy.isAllowed(host, ConnectionMode.Feilian))
     }
 
     @Test
@@ -229,7 +251,7 @@ class AddressInputTest {
     @Test
     fun invalidAddressIsAnErrorNotACrash() {
         val broken = Peer(newId(), "x", "my mac", -5, "t")
-        assertThrows(SendFailure.Transport::class.java) { runBlocking { PeerClient(broken).fetchInfo() } }
+        assertThrows(SendFailure.Transport::class.java) { runBlocking { PeerClient(broken, ownToken = "x").fetchInfo() } }
         assertThrows(SendFailure.Transport::class.java) {
             runBlocking { PeerClient.pair("my mac", 57_290, LocalConfig("甲", 1, "t")) }
         }

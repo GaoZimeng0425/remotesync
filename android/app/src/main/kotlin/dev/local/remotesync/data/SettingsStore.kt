@@ -15,6 +15,7 @@ class SettingsStore(context: Context) : LocalConfigSource {
     private val state = MutableStateFlow(load())
     private val screenshots = MutableStateFlow(preferences.getBoolean(KEY_SCREENSHOTS_ALLOWED, false))
     private val enterToSendState = MutableStateFlow(preferences.getBoolean(KEY_ENTER_TO_SEND, false))
+    private val connectionModeState = MutableStateFlow(ConnectionMode.fromStored(preferences.getString(KEY_CONNECTION_MODE, null)))
 
     override val config: LocalConfig get() = state.value
 
@@ -25,6 +26,9 @@ class SettingsStore(context: Context) : LocalConfigSource {
 
     /** 「回车发送」，默认关 */
     val enterToSend: StateFlow<Boolean> = enterToSendState.asStateFlow()
+
+    /** 「连接方式」，默认 Tailscale（SPEC §5.5） */
+    val connectionMode: StateFlow<ConnectionMode> = connectionModeState.asStateFlow()
 
     /** 设备名为空或端口不在 1 到 65535 之间时不保存，返回 false */
     fun update(edit: (LocalConfig) -> LocalConfig): Boolean {
@@ -52,6 +56,11 @@ class SettingsStore(context: Context) : LocalConfigSource {
     fun setEnterToSend(allowed: Boolean) {
         preferences.edit { putBoolean(KEY_ENTER_TO_SEND, allowed) }
         enterToSendState.value = allowed
+    }
+
+    fun setConnectionMode(mode: ConnectionMode) {
+        preferences.edit { putString(KEY_CONNECTION_MODE, mode.storedValue) }
+        connectionModeState.value = mode
     }
 
     private fun load(): LocalConfig {
@@ -82,5 +91,6 @@ class SettingsStore(context: Context) : LocalConfigSource {
         private const val KEY_TOKEN = "token"
         private const val KEY_SCREENSHOTS_ALLOWED = "screenshots_allowed"
         private const val KEY_ENTER_TO_SEND = "enter_to_send"
+        private const val KEY_CONNECTION_MODE = "connection_mode"
     }
 }
