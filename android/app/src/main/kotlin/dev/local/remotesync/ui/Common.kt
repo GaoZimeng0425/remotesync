@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +78,7 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -541,15 +543,19 @@ fun NoticeDialog(title: String, text: String, onDismiss: () -> Unit) {
     )
 }
 
+/** 解码用的调度器，生产里在 IO 上。测试里换成主线程上的，用例里就不起真的后台线程 */
+internal val LocalDecodeDispatcher = staticCompositionLocalOf<CoroutineDispatcher> { Dispatchers.IO }
+
 /** 看大图：盖住整个屏幕的黑底，图片按屏幕等比放大到放得下为止。点一下或者按返回键关掉（SPEC §5.5） */
 @Composable
 fun ImageViewerDialog(path: String, onDismiss: () -> Unit) {
     // 解出的图要放得下整扇窗口，取窗口短边的像素数做采样下限
     val window = LocalWindowInfo.current.containerSize
     val edge = remember(window) { minOf(window.width, window.height) }
+    val decode = LocalDecodeDispatcher.current
     var bitmap by remember(path) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(path) {
-        val decoded = withContext(Dispatchers.IO) { decodeSampled(path, edge) }?.asImageBitmap()
+        val decoded = withContext(decode) { decodeSampled(path, edge) }?.asImageBitmap()
         // 钉回主线程再画；Robolectric 的调度器不切线程，IO 上回来会直接在 IO 线程写状态
         withContext(Dispatchers.Main.immediate) {
             // 图坏了就关掉，别让人卡在一层黑上

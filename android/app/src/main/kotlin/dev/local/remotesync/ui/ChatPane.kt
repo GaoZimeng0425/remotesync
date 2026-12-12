@@ -685,9 +685,10 @@ private fun fileSizeText(size: Long?): String {
 /** 图片缩略图在后台降采样，回到主线程只画一张小图 */
 @Composable
 private fun Thumbnail(path: String, modifier: Modifier, placeholder: Color) {
+    val decode = LocalDecodeDispatcher.current
     var bitmap by remember(path) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(path) {
-        val decoded = withContext(Dispatchers.IO) { decodeSampled(path, 128) }?.asImageBitmap()
+        val decoded = withContext(decode) { decodeSampled(path, 128) }?.asImageBitmap()
         // 钉回主线程再画；Robolectric 的调度器不切线程，IO 上回来会直接在 IO 线程写状态
         withContext(Dispatchers.Main.immediate) { bitmap = decoded }
     }
@@ -702,9 +703,10 @@ private fun Thumbnail(path: String, modifier: Modifier, placeholder: Color) {
 /** 待发送附件那一格最前面的缩略图。不是图片或者解不出来，照旧是文件图标（SPEC §5.5） */
 @Composable
 private fun AttachmentThumb(path: String) {
+    val decode = LocalDecodeDispatcher.current
     var bitmap by remember(path) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(path) {
-        val decoded = withContext(Dispatchers.IO) { decodeSampled(path, 64) }?.asImageBitmap()
+        val decoded = withContext(decode) { decodeSampled(path, 64) }?.asImageBitmap()
         // 钉回主线程再画；Robolectric 的调度器不切线程，IO 上回来会直接在 IO 线程写状态
         withContext(Dispatchers.Main.immediate) { bitmap = decoded }
     }

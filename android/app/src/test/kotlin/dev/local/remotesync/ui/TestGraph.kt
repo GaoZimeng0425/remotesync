@@ -19,6 +19,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -38,6 +39,7 @@ import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.ReceiveServer
 import dev.local.remotesync.net.Sender
 import dev.local.remotesync.net.ServerState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.rules.TestRule
@@ -198,11 +200,13 @@ internal fun AndroidComposeTestRule<*, *>.show(content: @Composable () -> Unit) 
     waitForIdle()
 }
 
-/** 测试内容的壳：主题，加一个带 root 标签的满屏盒子 */
+/** 测试内容的壳：主题，加一个带 root 标签的满屏盒子。解码换到主线程上，用例里就不起真的后台线程 */
 @Composable
 private fun TestFrame(content: @Composable () -> Unit) {
     RemoteSyncTheme {
-        Box(Modifier.fillMaxSize().testTag("root")) { content() }
+        CompositionLocalProvider(LocalDecodeDispatcher provides Dispatchers.Main.immediate) {
+            Box(Modifier.fillMaxSize().testTag("root")) { content() }
+        }
     }
 }
 
