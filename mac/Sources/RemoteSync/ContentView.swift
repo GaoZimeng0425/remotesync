@@ -30,20 +30,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.isAddingPeer) {
             AddPeerSheet(defaultPort: model.config.config.port)
         }
-        .alert(
-            "配对请求",
-            isPresented: Binding(
-                get: { model.pairing.pending != nil },
-                set: { if !$0 { model.pairing.resolve(false) } }
-            )
-        ) {
-            Button("拒绝", role: .cancel) { model.pairing.resolve(false) }
-            Button("同意") { model.pairing.resolve(true) }
-        } message: {
-            if let pending = model.pairing.pending {
-                Text(PairingConfirmation.message(for: pending))
-            }
-        }
+        .pairingConfirmationAlert(model, insideAddPeerSheet: false)
         .confirmationDialog(
             "移除设备",
             isPresented: Binding(
@@ -118,6 +105,12 @@ struct ContentView: View {
 /// 有没有对上已有记录：只凭对方自报的名字，分不清是原来那台换了地址，还是别的设备冒充它。
 /// 地址过一遍规范形式：双栈监听下 IPv4 的来源带着 `::ffff:` 前缀，不原样给用户看
 enum PairingConfirmation {
+    /// 「添加设备」开着时只显示它里面的那一份，关着时只显示主窗口上的那一份
+    static func shows(hasPending: Bool, addingPeer: Bool, insideAddPeerSheet: Bool) -> Bool {
+        guard hasPending else { return false }
+        return insideAddPeerSheet ? addingPeer : !addingPeer
+    }
+
     static func message(for pending: PairingCoordinator.Pending) -> String {
         let address = NetPolicy.canonicalAddress(pending.remote.address)
         let first = "「\(pending.request.deviceName)」想和这台 Mac 互发消息，来自 \(address)。"
@@ -126,6 +119,33 @@ enum PairingConfirmation {
             return "\(first)\n\(second)"
         }
         return "\(first)\n同意后双方可以互发文字和文件。"
+    }
+}
+
+/// 确认框挂两份：一个窗口同时只能挂一个 sheet，「添加设备」开着时挂在主窗口上的那份出不来，
+/// 而「添加设备」开着正是扫码配对的样子（2026-12-14 真机上手机一直等到 Mac 回「对方没有响应」）
+extension View {
+    func pairingConfirmationAlert(_ model: AppModel, insideAddPeerSheet: Bool) -> some View {
+        alert(
+            "配对请求",
+            isPresented: Binding(
+                get: {
+                    PairingConfirmation.shows(
+                        hasPending: model.pairing.pending != nil,
+                        addingPeer: model.isAddingPeer,
+                        insideAddPeerSheet: insideAddPeerSheet
+                    )
+                },
+                set: { if !$0 { model.pairing.resolve(false) } }
+            )
+        ) {
+            Button("拒绝", role: .cancel) { model.pairing.resolve(false) }
+            Button("同意") { model.pairing.resolve(true) }
+        } message: {
+            if let pending = model.pairing.pending {
+                Text(PairingConfirmation.message(for: pending))
+            }
+        }
     }
 }
 

@@ -35,4 +35,15 @@ import Testing
                 == "「平板」想和这台 Mac 互发消息，来自 192.168.58.151。\n同意后双方可以互发文字和文件。"
         )
     }
+
+    /// 「添加设备」开着时挂在主窗口上的确认框出不来，得换它里面那一份；两份不能同时亮
+    @Test func onlyOneOfTheTwoAlertsShowsWhileAPairingRequestIsPending() {
+        #expect(PairingConfirmation.shows(hasPending: false, addingPeer: false, insideAddPeerSheet: false) == false)
+        #expect(PairingConfirmation.shows(hasPending: false, addingPeer: true, insideAddPeerSheet: true) == false)
+        #expect(PairingConfirmation.shows(hasPending: false, addingPeer: true, insideAddPeerSheet: false) == false)
+        #expect(PairingConfirmation.shows(hasPending: true, addingPeer: false, insideAddPeerSheet: false))
+        #expect(PairingConfirmation.shows(hasPending: true, addingPeer: false, insideAddPeerSheet: true) == false)
+        #expect(PairingConfirmation.shows(hasPending: true, addingPeer: true, insideAddPeerSheet: false) == false)
+        #expect(PairingConfirmation.shows(hasPending: true, addingPeer: true, insideAddPeerSheet: true))
+    }
 }

@@ -118,6 +118,7 @@ struct AddPeerSheet: View {
                 await model.refreshTailscale()
             }
         }
+        .pairingConfirmationAlert(model, insideAddPeerSheet: true)
     }
 
     @ViewBuilder private var deviceList: some View {
