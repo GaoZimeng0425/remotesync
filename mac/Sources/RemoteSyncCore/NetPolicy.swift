@@ -107,4 +107,30 @@ public enum NetPolicy {
         case nil: false
         }
     }
+
+    /// 对端记的地址属于哪个渠道（SPEC §5.5「渠道图标」）。先看 host，再按顺序看它知道的每一个地址
+    public static func channel(host: String, addresses: [String]?) -> PeerChannel? {
+        if let found = channel(of: host) { return found }
+        for address in addresses ?? [] {
+            if let found = channel(of: address) { return found }
+        }
+        return nil
+    }
+
+    /// 名字以 `.ts.net` 结尾、或者地址在 Tailscale 网段里，是 tailscale；私网 IPv4 是 feilian；都不是是 nil
+    private static func channel(of raw: String) -> PeerChannel? {
+        let name = raw.lowercased()
+        if name.hasSuffix(".ts.net") || name.hasSuffix(".ts.net.") { return .tailscale }
+        switch parse(raw) {
+        case .v4(let bytes):
+            if isTailscaleV4(bytes) { return .tailscale }
+            if isPrivateV4(bytes) { return .feilian }
+        case .v6(let bytes):
+            if isTailscaleV6(bytes) { return .tailscale }
+            if let v4 = IPv4.mapped(from: bytes), isPrivateV4(v4) { return .feilian }
+        case nil:
+            break
+        }
+        return nil
+    }
 }

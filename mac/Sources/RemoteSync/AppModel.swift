@@ -65,6 +65,8 @@ final class AppModel {
     }
     private(set) var tailscale: TailscaleStatus?
     private(set) var tailscaleError: String?
+    /// 飞连方式下每台对端上一轮通没通（SPEC §5.5），由打招呼每一轮刷新
+    private(set) var linkPresence: [UUID: PeerPresence] = [:]
     /// 读本机的 Tailscale 状态。测试换成定死的，结果才不跟着真机变
     var readTailscale: () async throws -> TailscaleStatus = { try await TailscaleStatus.current() }
     /// 读本机的网卡地址和当前默认网卡。测试换成定死的
@@ -150,6 +152,7 @@ final class AppModel {
                     )
                 }
             },
+            probesEveryRound: { mode.current == .feilian },
             client: { clients.client(for: $0) }
         )
         diagnosisProbes = .live(ownToken: { bearer.value })
@@ -161,6 +164,7 @@ final class AppModel {
         showNotice = { [notice] item in notice.show(item) }
         setDockBadge = { NSApplication.shared.dockTile.badgeLabel = $0 }
         sender.onSettled = { [weak self] message, state in self?.sendSettled(message, state: state) }
+        announcer.onRound = { [weak self] in self?.linkPresence = $0 }
         let activation = notifications.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -274,10 +278,22 @@ final class AppModel {
         }
     }
 
-    /// 侧栏每一行状态点的判断。飞连方式下一律不显示；读不出 Tailscale 时也全部不显示
+    /// 侧栏每一行状态点的判断。Tailscale 方式问本机的 Tailscale，读不出来时全部不显示；
+    /// 飞连方式看打招呼的上一轮（SPEC §5.5）
     func presence(for peer: Peer) -> PeerPresence {
-        guard config.config.connectionMode == .tailscale, let tailscale else { return .unknown }
-        return tailscale.presence(forHost: peer.host, addresses: peer.addresses)
+        switch config.config.connectionMode {
+        case .tailscale:
+            guard let tailscale else { return .unknown }
+            return tailscale.presence(forHost: peer.host, addresses: peer.addresses)
+        case .feilian:
+            return linkPresence[peer.id] ?? .unknown
+        }
+    }
+
+    /// 飞连方式下现在就探一轮（SPEC §5.5）。Tailscale 方式下什么都不做
+    func refreshLinks() async {
+        guard config.config.connectionMode == .feilian else { return }
+        await announcer.announceOnce()
     }
 
     private var tailscalePollingTask: Task<Void, Never>?
@@ -295,7 +311,10 @@ final class AppModel {
         tailscaleActiveObserver = notifications.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in await self?.refreshTailscale() }
+            Task { @MainActor in
+                await self?.refreshTailscale()
+                await self?.refreshLinks()
+            }
         }
     }
 
@@ -551,7 +570,10 @@ final class AppModel {
 
     /// 换连接方式立刻生效：准入读的是快照，不用重启接收服务（SPEC §3.1）
     func setConnectionMode(_ mode: ConnectionMode) -> String? {
-        updateSetting { $0.connectionMode = mode }
+        let failure = updateSetting { $0.connectionMode = mode }
+        // 切到飞连就先探一轮，状态点不用等到下一个 30 秒
+        if failure == nil { Task { await refreshLinks() } }
+        return failure
     }
 
     /// 设置里的开关落盘，存不下来时回一句给用户看的话

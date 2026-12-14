@@ -47,7 +47,10 @@ struct AnnouncerTests {
 
     private nonisolated static let okReply = (200, [String: String](), Data(#"{"app":"remotesync","protocol":1,"deviceName":"对方","port":1}"#.utf8))
 
-    private func make(peers: [Peer], address: @escaping @Sendable () async -> String? = { "100.64.0.1" }) -> Announcer {
+    private func make(
+        peers: [Peer], address: @escaping @Sendable () async -> String? = { "100.64.0.1" },
+        probesEveryRound: @escaping @Sendable () -> Bool = { false }
+    ) -> Announcer {
         let store = PeerStore(fileURL: makeTempDirectory().appending(path: "peers.json"))
         for peer in peers {
             try? store.upsert(peer)
@@ -55,7 +58,10 @@ struct AnnouncerTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [Stub.self]
         let session = URLSession(configuration: configuration)
-        return Announcer(peers: store, currentAddress: address, client: { PeerClient(peer: $0, ownToken: { "own-token-0123456789-abcdefghij" }, session: session) })
+        return Announcer(
+            peers: store, currentAddress: address, probesEveryRound: probesEveryRound,
+            client: { PeerClient(peer: $0, ownToken: { "own-token-0123456789-abcdefghij" }, session: session) }
+        )
     }
 
     @Test func bothPeersGetOneInfoRequestEach() async throws {
@@ -141,5 +147,45 @@ struct AnnouncerTests {
         // 地址一直是启动时的那个，只有启动那一轮；起了两条循环它会一路涨
         try await Task.sleep(for: .milliseconds(150))
         #expect(Stub.recorded.count == 1)
+    }
+
+    /// 每一轮把每台对端通没通报上去（SPEC §5.5 的状态点靠它）。通了以后又断的，带上最近一次打通的时刻
+    @Test func eachRoundReportsWhichPeersAnswered() async throws {
+        let up = Peer(name: "在线", host: "100.64.1.9", port: 1, token: Tokens.generate())
+        let flaky = Peer(name: "时好时坏", host: "100.64.1.8", port: 1, token: Tokens.generate())
+        let announcer = make(peers: [flaky, up])
+        let clock = Mutex(Date(timeIntervalSince1970: 1_000))
+        announcer.now = { clock.withLock { $0 } }
+        let rounds = Mutex<[[UUID: PeerPresence]]>([])
+        announcer.onRound = { results in rounds.withLock { $0.append(results) } }
+
+        Stub.set { request in request.url?.host == "100.64.1.8" ? (500, [:], Data()) : Self.okReply }
+        await announcer.announceOnce()
+        Stub.set { _ in Self.okReply }
+        clock.withLock { $0 = Date(timeIntervalSince1970: 2_000) }
+        await announcer.announceOnce()
+        Stub.set { _ in (500, [:], Data()) }
+        clock.withLock { $0 = Date(timeIntervalSince1970: 3_000) }
+        await announcer.announceOnce()
+
+        let reported = rounds.withLock { $0 }
+        #expect(reported.count == 3)
+        #expect(reported[0][flaky.id] == .unreachable(lastSeen: nil))
+        #expect(reported[0][up.id] == .reachable)
+        #expect(reported[1][flaky.id] == .reachable)
+        #expect(reported[2][flaky.id] == .unreachable(lastSeen: Date(timeIntervalSince1970: 2_000)))
+        #expect(reported[2][up.id] == .unreachable(lastSeen: Date(timeIntervalSince1970: 2_000)))
+    }
+
+    /// 飞连方式下每一轮都发，地址没变也发：状态点靠它，顺带对方每 30 秒就知道这台设备的新地址
+    @Test func feilianAnnouncesEveryRoundEvenWhenTheAddressIsUnchanged() async throws {
+        let pad = Peer(name: "平板", host: "192.168.56.187", port: 1, token: Tokens.generate())
+        let announcer = make(peers: [pad], probesEveryRound: { true })
+        announcer.interval = .milliseconds(20)
+        Stub.set { _ in Self.okReply }
+
+        announcer.start()
+        defer { announcer.stop() }
+        try await waitUntil { Stub.recorded.count >= 3 }
     }
 }

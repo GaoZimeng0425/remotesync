@@ -1,11 +1,15 @@
 import Foundation
 
-/// 对端此刻在 Tailscale 上的状态（SPEC §5.5「设备的在线状态」）
-public enum PeerPresence: Equatable {
-    /// 本机的 Tailscale 没在运行、要重新登录，或者它的列表里没有这台设备
+/// 对端此刻的链接状态（SPEC §5.5「设备的在线状态」）
+public enum PeerPresence: Equatable, Sendable {
+    /// 还判断不了：本机的 Tailscale 没在运行、要重新登录，它的列表里没有这台设备，或者飞连方式下还没打过一轮招呼
     case unknown
     case offline(lastSeen: Date?)
     case online(direct: Bool)
+    /// 飞连方式下上一轮打招呼回来了。飞连没有直连还是中继可说
+    case reachable
+    /// 飞连方式下上一轮没回。只说明这一次没回，分不清是对方关了还是路上不通
+    case unreachable(lastSeen: Date?)
 
     /// 鼠标停在状态点上时的那一句
     public var description: String {
@@ -14,6 +18,8 @@ public enum PeerPresence: Equatable {
         case .online(direct: true): "在线，直连"
         case .online(direct: false): "在线，走中继"
         case .offline(let lastSeen): "不在线" + Formatters.lastSeen(lastSeen)
+        case .reachable: "在线"
+        case .unreachable(let lastSeen): "连不上" + Formatters.lastSeen(lastSeen)
         }
     }
 
@@ -21,8 +27,8 @@ public enum PeerPresence: Equatable {
     public var isOnline: Bool? {
         switch self {
         case .unknown: nil
-        case .offline: false
-        case .online: true
+        case .offline, .unreachable: false
+        case .online, .reachable: true
         }
     }
 }

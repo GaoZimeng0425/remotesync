@@ -88,6 +88,10 @@ struct PeerPresenceTests {
         let seen = PeerPresence.offline(lastSeen: Date.now.addingTimeInterval(-5 * 60))
         #expect(seen.description.hasPrefix("不在线，最近一次在线是"))
         #expect(PeerPresence.unknown.description == "")
+        #expect(PeerPresence.reachable.description == "在线")
+        #expect(PeerPresence.unreachable(lastSeen: nil).description == "连不上")
+        let reachedOnce = PeerPresence.unreachable(lastSeen: Date.now.addingTimeInterval(-5 * 60))
+        #expect(reachedOnce.description.hasPrefix("连不上，最近一次在线是"))
     }
 
     @Test func isOnlineSeparatesOnlineOfflineAndUnknown() {
@@ -96,5 +100,7 @@ struct PeerPresenceTests {
         #expect(PeerPresence.offline(lastSeen: nil).isOnline == false)
         #expect(PeerPresence.offline(lastSeen: .now).isOnline == false)
         #expect(PeerPresence.unknown.isOnline == nil)
+        #expect(PeerPresence.reachable.isOnline == true)
+        #expect(PeerPresence.unreachable(lastSeen: nil).isOnline == false)
     }
 }

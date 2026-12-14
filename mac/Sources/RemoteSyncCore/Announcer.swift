@@ -11,18 +11,28 @@ public final class Announcer {
     public var currentAddress: @Sendable () async -> String?
     /// 每台对端用什么客户端发。测试换成记数的
     public var client: @Sendable (Peer) -> PeerClient
+    /// 每一轮跑完叫一次，带上每台对端此刻的链接状态。侧栏的状态点靠它刷新
+    public var onRound: ([UUID: PeerPresence]) -> Void = { _ in }
+    /// 现在几点。测试换成定死的
+    public var now: @Sendable () -> Date = { Date() }
 
     private let peers: PeerStore
+    /// 飞连方式下每一轮都发，不看地址变没变（SPEC §5.5）：飞连没有可查的状态，这一次请求通没通就是对端在不在
+    private let probesEveryRound: @Sendable () -> Bool
     private var lastAddress: String?
     private var loop: Task<Void, Never>?
+    /// 每台对端最近一次打通是什么时候，只记在内存里
+    private var reached: [UUID: Date] = [:]
 
     public init(
         peers: PeerStore,
         currentAddress: @escaping @Sendable () async -> String?,
+        probesEveryRound: @escaping @Sendable () -> Bool = { false },
         client: @escaping @Sendable (Peer) -> PeerClient
     ) {
         self.peers = peers
         self.currentAddress = currentAddress
+        self.probesEveryRound = probesEveryRound
         self.client = client
     }
 
@@ -45,20 +55,39 @@ public final class Announcer {
         loop = nil
     }
 
-    /// 一轮：每台对端各发一次，互不影响，5 秒没回就算了
+    /// 一轮：每台对端各发一次，互不影响，5 秒没回就算了。跑完把每台的状态交给 onRound
     public func announceOnce() async {
         let targets = peers.peers
-        await withTaskGroup(of: Void.self) { group in
+        let time = now()
+        var results: [UUID: PeerPresence] = [:]
+        await withTaskGroup(of: (Peer, Bool).self) { group in
             for peer in targets {
                 let client = client(peer)
                 group.addTask {
-                    _ = try? await withTimeout(.seconds(5)) { try await client.fetchInfo() }
+                    let reply = try? await withTimeout(.seconds(5)) { try await client.fetchInfo() }
+                    return (peer, reply != nil)
+                }
+            }
+            for await (peer, answered) in group {
+                if answered {
+                    reached[peer.id] = time
+                    results[peer.id] = .reachable
+                } else {
+                    results[peer.id] = .unreachable(lastSeen: reached[peer.id])
                 }
             }
         }
+        // 设备被移走以后不留它的记录
+        let alive = Set(targets.map(\.id))
+        reached = reached.filter { alive.contains($0.key) }
+        onRound(results)
     }
 
     private func announceIfTheAddressChanged() async {
+        if probesEveryRound() {
+            await announceOnce()
+            return
+        }
         let current = await currentAddress()
         guard let current, current != lastAddress else { return }
         lastAddress = current

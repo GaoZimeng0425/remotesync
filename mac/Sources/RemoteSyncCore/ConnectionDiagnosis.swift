@@ -145,6 +145,9 @@ public enum Diagnoser {
                     steps.append(.init(name: .peerOnTailscale, outcome: .ok, detail: presence.description))
                 case .offline:
                     steps.append(.init(name: .peerOnTailscale, outcome: .warning, detail: presence.description))
+                case .reachable, .unreachable:
+                    // 这两种只有飞连的打招呼给得出，这一步读的是 Tailscale，到不了这里
+                    steps.append(.init(name: .peerOnTailscale, outcome: .skipped, detail: presence.description))
                 }
             } else {
                 steps.append(.init(name: .peerOnTailscale, outcome: .skipped, detail: "读不到本机的 Tailscale 状态，没法查"))

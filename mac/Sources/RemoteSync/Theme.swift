@@ -56,6 +56,15 @@ enum Theme {
         }
     }
 
+    /// 侧栏设备行行尾的渠道图标（SPEC §5.5）。不用两家的商标图，取形似的系统符号
+    static func channelSymbol(_ channel: PeerChannel) -> String {
+        switch channel {
+        case .tailscale: "point.3.connected.trianglepath.dotted"
+        case .feilian: "network.badge.shield.half.filled"
+        }
+    }
+    static let channelSymbolSize: CGFloat = 11
+
     static func fileSymbol(_ message: Message) -> String {
         fileSymbol(message.fileName, mimeType: message.mimeType)
     }

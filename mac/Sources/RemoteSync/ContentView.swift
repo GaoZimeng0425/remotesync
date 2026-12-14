@@ -210,7 +210,10 @@ struct SidebarView: View {
         @Bindable var model = model
         List(selection: $model.selectedPeerID) {
             ForEach(model.peers.peers) { peer in
-                SidebarRow(peer: peer, preview: model.messages.lastMessage(for: peer.id), presence: model.presence(for: peer))
+                SidebarRow(
+                    peer: peer, preview: model.messages.lastMessage(for: peer.id),
+                    presence: model.presence(for: peer), mode: model.connectionMode
+                )
                     .tag(peer.id)
                     .contextMenu {
                         Button("改名…") {
@@ -267,6 +270,7 @@ struct SidebarRow: View {
     let peer: Peer
     let preview: Message?
     let presence: PeerPresence
+    let mode: ConnectionMode
 
     /// Theme 里没有这么小的尺寸，状态点的边长写在这里
     private static let statusDotSize: CGFloat = 6
@@ -285,6 +289,12 @@ struct SidebarRow: View {
                     .lineLimit(1)
             }
             Spacer()
+            if let channel = peer.channel {
+                Image(systemName: Theme.channelSymbol(channel))
+                    .font(.system(size: Theme.channelSymbolSize, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .help(channel.help(mode: mode))
+            }
             if let online = presence.isOnline {
                 Circle()
                     .fill(online ? Color.green : Color.secondary)
