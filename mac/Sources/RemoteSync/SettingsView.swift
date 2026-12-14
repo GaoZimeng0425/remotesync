@@ -178,14 +178,7 @@ struct SettingsView: View {
         }
     }
 
-    private var selfAddress: String {
-        switch model.connectionMode {
-        case .tailscale:
-            model.tailscale?.selfDevice.dnsName ?? model.tailscale?.selfDevice.addresses.first ?? ""
-        case .feilian:
-            LocalAddresses.advertised(model.readLocalAddresses(), defaultInterface: model.readDefaultInterface()) ?? ""
-        }
-    }
+    private var selfAddress: String { model.link.shownAddress ?? "" }
 
     @State private var applyFailure: String?
 

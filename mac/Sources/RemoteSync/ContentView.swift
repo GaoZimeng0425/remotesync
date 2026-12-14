@@ -176,13 +176,6 @@ private struct MainWindowAnchor: NSViewRepresentable {
 struct NoPeerView: View {
     @Environment(AppModel.self) private var model
 
-    /// 空设备列表那句跟连接方式走（SPEC §5.5），钉在这里给测试断言
-    static func emptySentence(_ mode: ConnectionMode) -> String {
-        mode == .feilian
-            ? "添加一台连着飞连、或者在同一个局域网里的设备，就可以互发文字和文件。"
-            : "添加一台 Tailscale 网络里的设备，就可以互发文字和文件。"
-    }
-
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "arrow.triangle.2.circlepath")
@@ -191,7 +184,7 @@ struct NoPeerView: View {
             Text("还没有已配对的设备")
                 .font(.title3)
                 .bold()
-            Text(Self.emptySentence(model.connectionMode))
+            Text(model.link.emptySentence)
                 .foregroundStyle(.secondary)
             Button("添加设备…") {
                 model.isAddingPeer = true
@@ -212,7 +205,7 @@ struct SidebarView: View {
             ForEach(model.peers.peers) { peer in
                 SidebarRow(
                     peer: peer, preview: model.messages.lastMessage(for: peer.id),
-                    presence: model.presence(for: peer), mode: model.connectionMode
+                    presence: model.presence(for: peer), link: model.link
                 )
                     .tag(peer.id)
                     .contextMenu {
@@ -270,7 +263,7 @@ struct SidebarRow: View {
     let peer: Peer
     let preview: Message?
     let presence: PeerPresence
-    let mode: ConnectionMode
+    let link: any NetworkLink
 
     /// Theme 里没有这么小的尺寸，状态点的边长写在这里
     private static let statusDotSize: CGFloat = 6
@@ -293,7 +286,7 @@ struct SidebarRow: View {
                 Image(systemName: Theme.channelSymbol(channel))
                     .font(.system(size: Theme.channelSymbolSize, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .help(channel.help(mode: mode))
+                    .help(link.help(for: channel))
             }
             if let online = presence.isOnline {
                 Circle()
@@ -352,15 +345,10 @@ struct ServerStatusView: View {
         if case .failed(let message) = model.serverState {
             return message
         }
-        return "这台 Mac 在 \(model.connectionMode == .feilian ? "飞连或局域网" : "Tailscale 网络")里的地址：\(selfAddress)"
+        return "这台 Mac 在 \(model.link.networkPhrase)里的地址：\(selfAddress)"
     }
 
-    private var selfAddress: String {
-        if model.connectionMode == .feilian {
-            return LocalAddresses.advertised(model.readLocalAddresses(), defaultInterface: model.readDefaultInterface()) ?? "未知"
-        }
-        return model.tailscale?.selfDevice.dnsName ?? model.tailscale?.selfDevice.addresses.first ?? "未知"
-    }
+    private var selfAddress: String { model.link.shownAddress ?? "未知" }
 
     @Environment(\.openSettings) private var openSettings
 }

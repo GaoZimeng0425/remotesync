@@ -144,19 +144,8 @@ final class AppModel {
         )
         announcer = Announcer(
             peers: peers,
-            currentAddress: {
-                switch mode.current {
-                case .tailscale:
-                    (try? await TailscaleStatus.current())?.selfDevice.addresses
-                        .first { NetPolicy.isIPAddress($0) && !$0.contains(":") }
-                case .feilian:
-                    LocalAddresses.advertised(
-                        LocalAddresses.systemAddresses(),
-                        defaultInterface: LocalAddresses.defaultInterfaceName()
-                    )
-                }
-            },
-            probesEveryRound: { mode.current == .feilian },
+            currentAddress: { await linkEntry.link().ownAddress() },
+            probesEveryRound: { linkEntry.link().announcesEveryRound },
             client: { clients.client(for: $0) }
         )
         diagnosisProbes = .live(ownToken: { bearer.value })
@@ -179,21 +168,26 @@ final class AppModel {
             }
         }
         activationToken = ObserverToken { notifications.removeObserver(activation) }
-        // 到这里成员都齐了，才能把自己交给闭包。链路可能在别的线程上被问，所以经下面两个主线程上的方法去读
-        entry.fill { [mode = config.mode, weak self] in
-            mode.current.link(
-                tailscale: { [weak self] in try await self?.readTailscaleForNetworkLink() },
-                addresses: { [weak self] in await self?.localAddressesForNetworkLink() ?? [] }
-            )
-        }
+        // 到这里成员都齐了，才能把自己交给闭包
+        entry.fill { [mode = config.mode, weak self] in self?.networkLink(for: mode.current) ?? TailscaleLink() }
     }
 
-    /// 此刻的链路（SPEC §5.1）：发不出去、诊断时问它本机和对方在这种网上是什么情况 */
-    var link: any NetworkLink { entry.link() }
+    /// 此刻的链路：本机的地址、对端的在线状态、发不出去和诊断时能确切知道的原因，都问它（SPEC §4「链路」）。
+    /// 它读的是设置里的连接方式，所以界面在 body 里问它，换了方式就会重画 */
+    var link: any NetworkLink { networkLink(for: config.config.connectionMode) }
+
+    /// 按 [mode] 挑链路。几个读取口都在主线程上，链路在别的线程上被问时跳回去读 */
+    nonisolated private func networkLink(for mode: ConnectionMode) -> any NetworkLink {
+        mode.link(
+            tailscale: { [weak self] in try await self?.readTailscaleForNetworkLink() },
+            lastKnown: { [weak self] in self?.tailscale },
+            addresses: { [weak self] in self?.readLocalAddresses() ?? [] },
+            defaultInterface: { [weak self] in self?.readDefaultInterface() },
+            lastRound: { [weak self] in self?.linkPresence ?? [:] }
+        )
+    }
 
     func readTailscaleForNetworkLink() async throws -> TailscaleStatus { try await readTailscale() }
-
-    func localAddressesForNetworkLink() -> [InterfaceAddress] { readLocalAddresses() }
 
     var selectedPeer: Peer? {
         selectedPeerID.flatMap { peers.peer(id: $0) }
@@ -268,49 +262,33 @@ final class AppModel {
 
     // MARK: - 设备
 
-    /// 配对二维码的内容（SPEC §3.6）：Tailscale 方式是本机的 Tailscale IPv4，飞连方式是飞连分给这台 Mac 的地址
+    /// 配对二维码的内容（SPEC §3.6）：主机是这台设备在当前这种网上的地址
     var pairCode: PairCode? {
-        let host: String?
-        switch config.config.connectionMode {
-        case .tailscale:
-            host = tailscale?.selfDevice.addresses.first(where: { NetPolicy.isIPAddress($0) && !$0.contains(":") })
-        case .feilian:
-            host = LocalAddresses.advertised(readLocalAddresses(), defaultInterface: readDefaultInterface())
-        }
-        guard let host else { return nil }
+        guard let host = link.pairHost else { return nil }
         return PairCode(host: host, port: config.config.port, deviceName: config.config.deviceName)
     }
 
+    /// 刷新设备列表（SPEC §1、§5.5）。读不读、读不了怎么说，由链路决定；飞连没有设备列表，上一份 Tailscale 的记录也一并清掉
     func refreshTailscale() async {
-        // 飞连方式下不跑 tailscale status（SPEC §5.5）：列表、二维码和状态点都不靠它
-        guard config.config.connectionMode == .tailscale else { return }
-        do {
-            tailscale = try await readTailscale()
+        switch await link.devices() {
+        case .list(let status):
+            tailscale = status
             tailscaleError = nil
-        } catch TailscaleStatus.Failure.executableNotFound {
+        case .none:
             tailscale = nil
-            tailscaleError = "找不到 tailscale 命令，列不出设备；可以在下面手动输入对方地址。"
-        } catch {
+            tailscaleError = nil
+        case .unreadable(let message):
             tailscale = nil
-            tailscaleError = "读取 Tailscale 设备列表失败；可以在下面手动输入对方地址。"
+            tailscaleError = message
         }
     }
 
-    /// 侧栏每一行状态点的判断。Tailscale 方式问本机的 Tailscale，读不出来时全部不显示；
-    /// 飞连方式看打招呼的上一轮（SPEC §5.5）
-    func presence(for peer: Peer) -> PeerPresence {
-        switch config.config.connectionMode {
-        case .tailscale:
-            guard let tailscale else { return .unknown }
-            return tailscale.presence(forHost: peer.host, addresses: peer.addresses)
-        case .feilian:
-            return linkPresence[peer.id] ?? .unknown
-        }
-    }
+    /// 侧栏每一行状态点的判断（SPEC §5.5）：Tailscale 看上一次读到的状态，飞连看打招呼的上一轮
+    func presence(for peer: Peer) -> PeerPresence { link.presence(of: peer) }
 
-    /// 飞连方式下现在就探一轮（SPEC §5.5）。Tailscale 方式下什么都不做
+    /// 靠打招呼判在线状态的网，现在就探一轮，切过去时状态点不用等到下一个 30 秒（SPEC §5.5）
     func refreshLinks() async {
-        guard config.config.connectionMode == .feilian else { return }
+        guard link.announcesEveryRound else { return }
         await announcer.announceOnce()
     }
 

@@ -145,17 +145,6 @@ import Testing
         #expect(model.presence(for: phone) == .unknown)
     }
 
-    @Test func theFeilianTextsOfTheAddPeerSheetSayWhatTheSpecSays() {
-        #expect(AddPeerSheet.feilianUnavailable == "这台 Mac 现在没有可用于飞连的地址。请先连上飞连，或者连上一个局域网。")
-        #expect(AddPeerSheet.feilianQrCaption == "在对方的 RemoteSync 里点「添加设备」，再点「扫码配对」。两台设备要先连上飞连。")
-        #expect(AddPeerSheet.feilianPlaceholder == "或输入对方的 IP")
-    }
-
-    /// 空设备列表那句跟连接方式走（SPEC §5.5）
-    @Test func theEmptyPeerListSentenceFollowsTheMode() {
-        #expect(NoPeerView.emptySentence(.tailscale) == "添加一台 Tailscale 网络里的设备，就可以互发文字和文件。")
-        #expect(NoPeerView.emptySentence(.feilian) == "添加一台连着飞连、或者在同一个局域网里的设备，就可以互发文字和文件。")
-    }
 
     // MARK: - 离屏渲染
 
@@ -250,7 +239,7 @@ import Testing
         let onFeilian = Peer(name: "手机", host: "192.168.56.187", port: 57_290, token: Tokens.generate())
         let elsewhere = Peer(name: "手机", host: "203.0.113.9", port: 57_290, token: Tokens.generate())
         func row(_ peer: Peer) -> some View {
-            SidebarRow(peer: peer, preview: nil, presence: .unknown, mode: .feilian)
+            SidebarRow(peer: peer, preview: nil, presence: .unknown, link: ConnectionMode.feilian.link(addresses: { [] }))
                 .frame(width: 300)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }

@@ -118,13 +118,11 @@ fun SettingsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             )
 
             SectionHeader("本机地址")
+            val link by viewModel.networkLink.collectAsStateWithLifecycle()
             val addresses = viewModel.ownAddresses()
             if (addresses.isEmpty()) {
                 Text(
-                    when (connectionMode) {
-                        ConnectionMode.Tailscale -> "没有找到 Tailscale 地址。请先打开 Tailscale，连上以后回到这里。"
-                        ConnectionMode.Feilian -> "没有找到可用于飞连的地址。请先连上飞连，或者连上一个局域网。"
-                    },
+                    link.noAddressHint,
                     style = Type.note,
                     color = Palette.textSecondary,
                 )

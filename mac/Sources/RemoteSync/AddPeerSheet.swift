@@ -6,11 +6,6 @@ struct AddPeerSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
-    /// 飞连方式下有几句自己的话，钉在这里，RenderProbe 照着断言
-    static let feilianUnavailable = "这台 Mac 现在没有可用于飞连的地址。请先连上飞连，或者连上一个局域网。"
-    static let feilianQrCaption = "在对方的 RemoteSync 里点「添加设备」，再点「扫码配对」。两台设备要先连上飞连。"
-    static let feilianPlaceholder = "或输入对方的 IP"
-
     @State private var selected: TailscaleDevice?
     @State private var customHost = ""
     @State private var port: Int
@@ -36,16 +31,10 @@ struct AddPeerSheet: View {
         return host.isEmpty ? nil : Target(host: host, platform: nil, addresses: nil)
     }
 
-    private var usingFeilian: Bool { model.connectionMode == .feilian }
+    /// 跟着连接方式走的几句和「读不读得出设备列表」都问链路
+    private var link: any NetworkLink { model.link }
 
-    private var intro: String {
-        if usingFeilian {
-            return "让手机、平板上的 RemoteSync 扫这个二维码发起配对，或在下面输入对方的 IP。对方需要先打开 RemoteSync，并点「同意」。"
-        }
-        return showsQR
-            ? "让手机、平板上的 RemoteSync 扫这个二维码发起配对。对方需要先打开 RemoteSync，并点「同意」。"
-            : "选一台 Tailscale 网络里的设备发起配对，或者让手机、平板扫这台 Mac 的二维码。对方需要先打开 RemoteSync，并点「同意」。"
-    }
+    private var intro: String { link.intro(showsQR: showsQR) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -57,8 +46,8 @@ struct AddPeerSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            // 二维码展开时占掉设备列表的位置，两个都摆下弹窗会比默认窗口还高
-            if usingFeilian || showsQR {
+            // 二维码展开时占掉设备列表的位置，两个都摆下弹窗会比默认窗口还高。读不出设备列表的网只有二维码
+            if !link.discoversDevices || showsQR {
                 qrHeader
                 qrDetail
             } else {
@@ -68,7 +57,7 @@ struct AddPeerSheet: View {
             Divider()
 
             HStack(spacing: 8) {
-                TextField(usingFeilian ? Self.feilianPlaceholder : "或输入对方的 MagicDNS 名或 IP", text: $customHost)
+                TextField(link.addressPlaceholder, text: $customHost)
                     .textFieldStyle(.roundedBorder)
                     .onChange(of: customHost) { _, value in
                         if !value.isEmpty { selected = nil }
@@ -78,7 +67,7 @@ struct AddPeerSheet: View {
                     .frame(width: 90)
             }
 
-            if !usingFeilian, !showsQR {
+            if link.discoversDevices, !showsQR {
                 Divider()
                 qrHeader
             }
@@ -113,8 +102,8 @@ struct AddPeerSheet: View {
         .padding(20)
         .frame(width: 520)
         .task {
-            // 飞连方式下不读 Tailscale 的设备列表（SPEC §5.5）
-            if !usingFeilian {
+            // 读不出设备列表的网不用读
+            if link.discoversDevices {
                 await model.refreshTailscale()
             }
         }
@@ -172,8 +161,8 @@ struct AddPeerSheet: View {
             Label("用手机或平板扫码添加这台 Mac", systemImage: "qrcode")
                 .font(.callout)
             Spacer()
-            // 飞连方式下没有设备列表，二维码直接展开，没有这个开关
-            if !usingFeilian {
+            // 读不出设备列表的网二维码直接展开，没有这个开关
+            if link.discoversDevices {
                 Button(showsQR ? "收起" : "显示二维码") {
                     showsQR.toggle()
                     // 列表收起来以后看不见选中的设备，它不该再当配对目标
@@ -184,13 +173,8 @@ struct AddPeerSheet: View {
     }
 
     @ViewBuilder private var qrDetail: some View {
-        if usingFeilian {
-            if let code = model.pairCode, let text = code.json {
-                qrCard(code, text: text)
-            } else {
-                qrUnavailable
-            }
-        } else if model.tailscale == nil, model.tailscaleError == nil {
+        // 本机的地址要等设备列表读出来才有；读不出设备列表的网当场就有
+        if link.discoversDevices, model.tailscale == nil, model.tailscaleError == nil {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
@@ -198,7 +182,7 @@ struct AddPeerSheet: View {
             }
             .font(.callout)
             .foregroundStyle(.secondary)
-        } else if model.tailscaleError != nil || model.pairCode == nil {
+        } else if model.pairCode == nil || (link.discoversDevices && model.tailscaleError != nil) {
             qrUnavailable
         } else if let code = model.pairCode, let text = code.json {
             qrCard(code, text: text)
@@ -209,7 +193,7 @@ struct AddPeerSheet: View {
 
     private var qrUnavailable: some View {
         Label(
-            usingFeilian ? Self.feilianUnavailable : "读不到这台 Mac 的 Tailscale 地址，显示不了配对二维码。可以在下面手动输入对方地址。",
+            link.qrUnavailable,
             systemImage: "exclamationmark.triangle"
         )
         .font(.callout)
@@ -226,7 +210,7 @@ struct AddPeerSheet: View {
                 Text("\(code.host):\(code.port)")
                     .font(.system(.callout, design: .monospaced))
                     .textSelection(.enabled)
-                Text(usingFeilian ? Self.feilianQrCaption : "在对方的 RemoteSync 里点「添加设备」，再点「扫码配对」。那台设备要先连上 Tailscale。")
+                Text(link.qrCaption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

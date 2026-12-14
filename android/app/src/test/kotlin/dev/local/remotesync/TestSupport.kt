@@ -4,6 +4,7 @@ import dev.local.remotesync.data.Admission
 import dev.local.remotesync.data.AppPaths
 import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FileMeta
+import dev.local.remotesync.data.LinkAddresses
 import dev.local.remotesync.data.LocalConfig
 import dev.local.remotesync.data.LocalConfigSource
 import dev.local.remotesync.data.Message
@@ -48,6 +49,12 @@ val nobody: Admission = object : Admission {
     override fun admits(address: String) = false
     override val rejection = ProtocolError.ForbiddenNetwork("测试：一律不放行")
 }
+
+/** 本机既在 Tailscale 网段里，也有可用于飞连的私网地址。只关心「连着」的用例拿它当链路读到的网卡 */
+val connectedLinks = LinkAddresses(tunnelPrivate = null, lanPrivate = "192.168.58.204", hasPrivate = true, tailscale = listOf("100.64.1.8"))
+
+/** 哪种网都不在：没有 Tailscale 网段的地址，也没有私网地址 */
+val disconnectedLinks = LinkAddresses(tunnelPrivate = null, lanPrivate = null, hasPrivate = false, tailscale = emptyList())
 
 /** 与 SQLite 版语义一致：同一个 id 只留一条 */
 open class MemoryArchive : MessageArchive {

@@ -51,7 +51,7 @@ class EndToEndTest {
 
     /** 这台机器连没连上各处不一样，用例里定死，说法才不随机器变 */
     /** 本机链路默认是连着的 Tailscale；要换就传 [link] */
-    private fun senderOf(h: Harness, link: () -> NetworkLink = { TailscaleLink { true } }) = Sender(
+    private fun senderOf(h: Harness, link: () -> NetworkLink = { TailscaleLink { connectedLinks } }) = Sender(
         h.peers, h.messages, h.paths, scope,
         ownToken = { h.config.config.token },
         link = link,
@@ -70,7 +70,7 @@ class EndToEndTest {
             pairing.await()
             val peerB = host.peers.peers.value.first()
 
-            senderOf(host) { TailscaleLink { false } }.sendText("回信", peerB.id)
+            senderOf(host) { TailscaleLink { disconnectedLinks } }.sendText("回信", peerB.id)
             val reply = host.messages.all.first { it.direction == MessageDirection.SENT }
             waitUntil { settled(host.messages, reply.id) }
             assertEquals("这台设备没有连上 Tailscale。请先打开 Tailscale 再重试", host.messages.sent(reply.id)!!.error)

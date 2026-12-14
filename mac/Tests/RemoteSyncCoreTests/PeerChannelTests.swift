@@ -31,11 +31,8 @@ struct PeerChannelTests {
         #expect(peer.channel == expected)
     }
 
-    @Test func theHelpTextNamesTheChannelAndSaysWhatToDoWhenItDoesNotMatchTheMode() {
-        #expect(PeerChannel.feilian.help(mode: .feilian) == "走飞连：这台设备记的地址是飞连给的私网地址。")
-        #expect(PeerChannel.tailscale.help(mode: .tailscale) == "走 Tailscale：这台设备记的地址在 Tailscale 网络里。")
-        #expect(PeerChannel.feilian.help(mode: .tailscale) == "这台设备记的是飞连的地址，这台 Mac 现在用的是 Tailscale，连不上它。切到飞连，或者重新扫码配对。")
-        #expect(PeerChannel.tailscale.help(mode: .feilian) == "这台设备记的还是 Tailscale 的地址，这台 Mac 现在用的是飞连，连不上它。要重新扫码配对。")
+    /** 悬停的四句话跟着链路走，在 NetworkLinkTests 里 */
+    @Test func theTitleNamesTheChannel() {
         #expect(PeerChannel.tailscale.title == "Tailscale")
         #expect(PeerChannel.feilian.title == "飞连")
     }

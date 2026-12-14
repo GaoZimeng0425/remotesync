@@ -24,7 +24,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.local.remotesync.data.AddressInput
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.LocalConfig
 
 @Composable
@@ -37,8 +36,8 @@ fun AddPeerScreen(
     scannedName: String?,
 ) {
     var host by rememberSaveable { mutableStateOf(scannedHost ?: "") }
+    val link by viewModel.networkLink.collectAsStateWithLifecycle()
     var port by rememberSaveable { mutableStateOf(scannedPort?.toString() ?: LocalConfig.DEFAULT_PORT.toString()) }
-    val connectionMode by viewModel.connectionMode.collectAsStateWithLifecycle()
     val error by viewModel.pairingFailure.collectAsStateWithLifecycle()
     val busy by viewModel.pairingInProgress.collectAsStateWithLifecycle()
     var autoPaired by rememberSaveable { mutableStateOf(false) }
@@ -81,11 +80,7 @@ fun AddPeerScreen(
             )
             SectionHeader("或手动输入")
             Text(
-                if (connectionMode == ConnectionMode.Feilian) {
-                    "填对方 RemoteSync 设置里显示的「本机地址」，是对方在飞连里的地址。"
-                } else {
-                    "填对方 RemoteSync 设置里显示的「本机地址」，可以是 MagicDNS 名或 Tailscale IP。"
-                },
+                link.manualAddressHint,
                 style = Type.note,
                 color = Palette.textSecondary,
             )

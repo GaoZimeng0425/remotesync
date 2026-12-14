@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import dev.local.remotesync.Graph
 import dev.local.remotesync.data.AddressInput
 import dev.local.remotesync.data.ConnectionMode
+import dev.local.remotesync.data.NetworkLink
 import dev.local.remotesync.data.link
 import dev.local.remotesync.data.FailureText
 import dev.local.remotesync.data.LinkAddresses
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -147,7 +149,7 @@ class AppViewModel(
                 pairedCount.value++
             } catch (broken: Exception) {
                 pairingError.value =
-                    if (broken is SendFailure) FailureText.describe(broken, host = host, link = graph.settings.connectionMode.value.link { links() })
+                    if (broken is SendFailure) FailureText.describe(broken, host = host, link = graph.settings.connectionMode.value.link(links))
                     else "无法发起配对：$broken"
             } finally {
                 isPairing.value = false
@@ -465,14 +467,14 @@ class AppViewModel(
     /** 有没有读照片的权限。没有它取截图的端点用不了 */
     fun canReadPhotos(): Boolean = PhotoPermission.granted(graph.app)
 
-    /** 本机在当前连接方式下的地址，设置页提示用户对方该填什么。飞连方式下是先隧道后局域网的那一个（SPEC §3.6） */
-    fun ownAddresses(): List<String> {
-        val addresses = when (graph.settings.connectionMode.value) {
-            ConnectionMode.Tailscale -> links().tailscale
-            ConnectionMode.Feilian -> listOfNotNull(links().advertised)
-        }
-        return addresses.map { Peer.bracketed(NetPolicy.canonicalAddress(it)) + ":" + settings.value.port }
-    }
+    /** 此刻的链路。设置页和添加页的本机地址、提示都问它；连接方式一换它就换（SPEC §3.6、§4「链路」） */
+    val networkLink: StateFlow<NetworkLink> = graph.settings.connectionMode
+        .map { it.link(links) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, graph.settings.connectionMode.value.link(links))
+
+    /** 本机在当前这种网上的地址，设置页提示用户对方该填什么 */
+    fun ownAddresses(): List<String> =
+        networkLink.value.ownAddresses.map { Peer.bracketed(NetPolicy.canonicalAddress(it)) + ":" + settings.value.port }
 
     private fun copyIntoPending(uri: Uri): PendingAttachment? = try {
         val resolver = graph.app.contentResolver
