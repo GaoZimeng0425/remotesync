@@ -24,7 +24,9 @@ v1 不做：文件夹打包、CLI、Mac 上的分享扩展、多条文件合并�
 | 术语 | 含义 |
 | --- | --- |
 | 设备（Device） | 运行 RemoteSync 的一台机器，Mac、Android 平板或手机 |
-| 连接方式（ConnectionMode） | 这台设备放行哪些来源，`tailscale` 或 `feilian`，见 §3.1。每台设备各选各的，不上线 |
+| 连接方式（ConnectionMode） | 这台设备用哪种网络，`tailscale` 或 `feilian`，见 §3.1。每台设备各选各的，不上线 |
+| 网络（Network） | 一种让两台设备互通的方式，现在有 Tailscale 和飞连两种，各是一个类型。它和别的网络哪里不一样只写在它自己里面；连接方式选中的就是其中一种 |
+| 准入（Admission） | 这种网络放行哪些来源地址，以及不放行时回的那句 403。接收端只认这个接口，不认连接方式，见 §4 |
 | 对端（Peer） | 已配对的另一台设备，记录名称、地址、端口、令牌 |
 | 令牌（Token） | 每台设备自己的接收凭证，32 字节随机数，base64url 编码 |
 | 会话（Conversation） | 与某个对端的消息列表，含发出与收到 |
@@ -133,15 +135,19 @@ PairCode {"app":"remotesync","kind":"pair","protocol":1,"host":"100.119.43.15","
 
 ```
 mac/（SwiftPM）
-  RemoteSyncCore   模型、协议编解码、存储、准入与鉴权、ReceiveService、HTTPServer(SwiftNIO)、HTTPClient(URLSession)、TailscaleStatus、配对二维码（PairCode、QrCode）
+  RemoteSyncCore   模型、协议编解码、存储、准入（Admission，每种网络一个类型）与鉴权、ReceiveService、HTTPServer(SwiftNIO)、HTTPClient(URLSession)、TailscaleStatus、配对二维码（PairCode、QrCode）
                    给 AI 用的 MCP 入口（§4.4）：AgentServer（JSON-RPC 处理）、AgentTools（工具清单、参数解析、挑设备）、AgentRunner（应用进程里的执行者）、ControlServer（回环端点）、ControlEndpoint（control.json）、AgentForwarder（--mcp 转发进程）
   RemoteSync       SwiftUI：AppModel + 视图；--mcp 参数在这里分流给 AgentForwarder
 android/（Gradle）
-  data/            模型、协议编解码、配对二维码的解析、设置、SQLite 消息库、对端库
-  net/             ReceiveServer(Ktor CIO)、HTTPClient(HttpURLConnection)、准入与鉴权、QrDecode（相机帧解码）
+  data/            模型、协议编解码、配对二维码的解析、设置、SQLite 消息库、对端库、准入（Admission，每种网络一个类型）
+  net/             ReceiveServer(Ktor CIO)、HTTPClient(HttpURLConnection)、鉴权、QrDecode（相机帧解码）
   service/         ReceiveService（前台服务）、BootReceiver、通知
   ui/              Compose 界面
 ```
+
+**准入。** 接收端只认「谁能连进来」这一个接口：`Admission`（Mac 在 `RemoteSyncCore/Admission.swift`，Android 在 `data/Admission.kt`，同名同义）。现在有两种实现，各是一种网络：`TailscaleNetwork` 放行 §3.1 的 Tailscale 网段，`FeilianNetwork` 放行 IPv4 私网，回环两种都放行；不放行时各用自己的话回 `403 forbidden_network`。连接方式选中的那一种由 `ConnectionMode.network` 给出。加一种网络只要加一个实现 `Admission` 的类型、在 `network` 里登记一行，接收端和路由不用改。
+
+**路由。** 接收端怎么收请求体、怎么分派，只看一张路由表 `RouteTable`（Mac 在 `RemoteSyncCore/RouteTable.swift`，Android 在 `net/RouteTable.kt`，同名同义）。业务把自己的端点登记进去，每条路由带着「要不要令牌」和「请求体的形状」（没有、小请求体、文件上传）。服务器在请求头阶段问表决定怎么收请求体，收完再交给表分派。分派把准入、令牌、分派、把拒绝翻成响应各做一次，处理器拿到的一定是过了关的请求；它只认「带状态码的拒绝」这一个错误接口（`HTTPRejection`、`Rejection`），不认识消息，解码在业务里。每个端点的方法、路径、要不要令牌、请求体形状只在 `Endpoint` 里写一次（§3.2）：接收端拿它登记，发送端拿它拼请求；带参数的路径写成模板，`{id}` 顶一段。加一个端点只要在 `Endpoint` 加一项、在业务里登记一条处理器、在客户端加一个请求，连接层不用改。
 
 ### 4.1 数据模型
 

@@ -1,12 +1,13 @@
 package dev.local.remotesync.net
 
+import dev.local.remotesync.data.Admission
 import dev.local.remotesync.data.AppPaths
 import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.LocalConfigSource
-import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
+import dev.local.remotesync.data.network
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -58,17 +59,15 @@ sealed interface ServerState {
  */
 class ReceiveServer(
     private val config: LocalConfigSource,
-    private val receiver: Receiver,
+    private val routes: RouteTable,
     private val paths: AppPaths,
     private val maxFileBytes: Long = 100L shl 30,
     private val idleTimeout: Duration = 60.seconds,
     private val discardLimit: Long = 16L shl 20,
     /** 没有请求在进行时连接最多留多久。停发的上传要等到这个时间点才真正断开 */
     private val connectionIdle: Duration = 30.seconds,
-    /** 本机此刻的连接方式。生产里每次都读 SettingsStore，换了设置立刻生效，接收服务不用重启（SPEC §3.1） */
-    private val mode: () -> ConnectionMode = { ConnectionMode.Tailscale },
-    /** 准入的判词。回环来源一律放行，单测把它换成一律拒绝，才走得到 403 那条路 */
-    private val admits: (String) -> Boolean = { NetPolicy.isAllowed(it, mode()) },
+    /** 本机此刻的网，准入按它判。生产里每次都读 SettingsStore，换了设置立刻生效，接收服务不用重启（SPEC §3.1） */
+    private val admission: () -> Admission = { ConnectionMode.Tailscale.network },
 ) {
     private val lock = Mutex()
     private var engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
@@ -119,18 +118,21 @@ class ReceiveServer(
         val method = request.httpMethod.value
         val path = request.path()
         val probe = Request(method, path, headers(), remoteAddress = request.local.remoteAddress)
-        val isUpload = method == "POST" && path == Router.filesPath
-        val isSmallBody = method == "POST" && (path == Router.pairPath || path == Router.messagesPath)
+        // 请求体怎么收看路由表。没登记的端点照没有请求体收，分派时回 404
+        val shape = routes.shape(method, path)
+        val isUpload = shape == RouteTable.BodyShape.UPLOAD
+        val isSmallBody = shape == RouteTable.BodyShape.SMALL
 
         val body = request.receiveChannel()
         // 来源不在准入网段：回 403 就完。剩下的请求体不能交给引擎丢，它丢起来没有上限
-        if (!admits(probe.remoteAddress ?: "")) {
-            respond(Response.error(ProtocolError.ForbiddenNetwork(mode())))
+        val network = admission()
+        if (!network.admits(probe.remoteAddress ?: "")) {
+            respond(Response.error(network.rejection))
             discardLeftovers(body)
             return
         }
         // 文件上传在请求头阶段验令牌：不过就回 401，请求体照收但丢弃，一个字节都不落盘
-        if (isUpload && !receiver.authorize(probe.bearerToken ?: "")) {
+        if (isUpload && !routes.accepts(probe.bearerToken)) {
             respond(Response.error(ProtocolError.Unauthorized))
             discardLeftovers(body)
             return
@@ -161,7 +163,7 @@ class ReceiveServer(
             } else {
                 probe
             }
-            if (request == null) Response.error(ProtocolError.TooLarge) else Router.handle(request, receiver, mode = mode())
+            if (request == null) Response.error(ProtocolError.TooLarge) else routes.handle(request, admission())
         } finally {
             // 接收方正常收尾会自己把文件挪走；没挪走的（被拒、出错）在这里清掉
             temporary?.delete()
@@ -213,7 +215,7 @@ class ReceiveServer(
 
     private suspend fun readSmall(body: ByteReadChannel): BodyResult {
         val collected = Buffer()
-        return when (consume(body, Router.textLimit.toLong()) { chunk -> collected.transferFrom(chunk) }) {
+        return when (consume(body, Endpoint.TEXT_LIMIT.toLong()) { chunk -> collected.transferFrom(chunk) }) {
             Outcome.COMPLETE -> BodyResult.Bytes(collected.readByteArray())
             Outcome.TOO_LARGE -> BodyResult.TooLarge
             Outcome.STALLED -> BodyResult.Stalled

@@ -64,7 +64,7 @@ import Testing
         "fd7a:115c:a1e0::1%en0", " 100.64.0.1 ", "0:0:0:0:0:ffff:100.109.120.118",
     ])
     func allowsTailscaleAndLoopback(host: String) {
-        #expect(NetPolicy.isAllowed(host: host, mode: .tailscale))
+        #expect(ConnectionMode.tailscale.network.admits(host))
     }
 
     @Test(arguments: [
@@ -73,7 +73,7 @@ import Testing
         "[fd7a:115c:a1e0::1]:57290", "100.64.0.1:57290",
     ])
     func rejectsEverythingElse(host: String) {
-        #expect(!NetPolicy.isAllowed(host: host, mode: .tailscale))
+        #expect(!ConnectionMode.tailscale.network.admits(host))
     }
 
     /// 飞连放行的是 IPv4 私网加回环（SPEC §3.1），含 IPv4-mapped IPv6 按 IPv4 判
@@ -82,7 +82,7 @@ import Testing
         "::ffff:192.168.1.5", "172.28.96.60", "192.168.58.204", "192.168.58.151", "127.0.0.1", "::1",
     ])
     func feilianModeAllowsPrivateNetworksAndLoopback(host: String) {
-        #expect(NetPolicy.isAllowed(host: host, mode: .feilian))
+        #expect(ConnectionMode.feilian.network.admits(host))
     }
 
     /// 两档互斥：Tailscale 网段、链路本地、公网、域名在飞连档一律不放行
@@ -92,7 +92,7 @@ import Testing
         "8.8.8.8", "example.com", "",
     ])
     func feilianModeRejectsEverythingOutsideThePrivateRanges(host: String) {
-        #expect(!NetPolicy.isAllowed(host: host, mode: .feilian))
+        #expect(!ConnectionMode.feilian.network.admits(host))
     }
 
     @Test(arguments: [

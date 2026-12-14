@@ -103,7 +103,7 @@ import Testing
     /// [rejected] 是发送端记错了对方的令牌，对方回 401
     private func makeEnv(rejected: Bool) async throws -> Env {
         let receiver = try Harness(deviceName: "甲")
-        let server = HTTPServer(receiver: receiver.service, options: .init(port: 0, incomingDirectory: receiver.paths.incomingDirectory, bearer: receiver.config.bearer))
+        let server = HTTPServer(routes: receiver.service.routes, options: .init(port: 0, incomingDirectory: receiver.paths.incomingDirectory, bearer: receiver.config.bearer))
         let port = try await server.start()
         let root = makeTempDirectory()
         let peers = PeerStore(fileURL: root.appending(path: "peers.json"))

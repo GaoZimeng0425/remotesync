@@ -6,27 +6,30 @@ package dev.local.remotesync.data
  * 不用 InetAddress.getByName，它对非 IP 文本会去查 DNS。
  */
 object NetPolicy {
-    private sealed interface Address {
+    sealed interface Address {
         class V4(val bytes: ByteArray) : Address
         class V6(val bytes: ByteArray) : Address
     }
 
-    fun isAllowed(host: String, mode: ConnectionMode): Boolean = when (val address = parse(host)) {
+    /** 回环两种网都放行，其余的看那种网自己的网段（SPEC §3.1）。IPv4-mapped IPv6 按 IPv4 判 */
+    fun isAllowed(host: String, trusted: (Address) -> Boolean): Boolean = when (val address = parse(host)) {
         null -> false
-        is Address.V4 -> loopbackOrTrustedV4(address.bytes, mode)
+        is Address.V4 -> isLoopbackV4(address.bytes) || trusted(address)
         is Address.V6 -> {
             val mapped = mappedV4(address.bytes)
             if (mapped != null) {
-                loopbackOrTrustedV4(mapped, mode)
+                isLoopbackV4(mapped) || trusted(Address.V4(mapped))
             } else {
-                isLoopbackV6(address.bytes) || (mode == ConnectionMode.Tailscale && isTailscaleV6(address.bytes))
+                isLoopbackV6(address.bytes) || trusted(address)
             }
         }
     }
 
-    private fun loopbackOrTrustedV4(v4: ByteArray, mode: ConnectionMode): Boolean = when (mode) {
-        ConnectionMode.Tailscale -> isLoopbackV4(v4) || isTailscaleV4(v4)
-        ConnectionMode.Feilian -> isLoopbackV4(v4) || isPrivateV4(v4)
+    /** 一张地址在不在某种网的网段里，回环不算。IPv4-mapped IPv6 按 IPv4 判 */
+    fun lies(raw: String, trusted: (Address) -> Boolean): Boolean {
+        val address = parse(raw) ?: return false
+        val mapped = if (address is Address.V6) mappedV4(address.bytes) else null
+        return trusted(if (mapped != null) Address.V4(mapped) else address)
     }
 
     /**
@@ -45,24 +48,10 @@ object NetPolicy {
     fun isIPAddress(raw: String): Boolean = parse(raw) != null
 
     /** 本机网卡地址里属于 Tailscale 网段的（回环不算），设置页用它提示用户该填什么 */
-    fun isTailscaleAddress(host: String): Boolean {
-        val address = parse(host) ?: return false
-        val v4 = when (address) {
-            is Address.V4 -> address.bytes
-            is Address.V6 -> mappedV4(address.bytes) ?: return isTailscaleV6(address.bytes)
-        }
-        return isTailscaleV4(v4)
-    }
+    fun isTailscaleAddress(host: String): Boolean = TailscaleNetwork.contains(host)
 
     /** IPv4 私网网段（含 IPv4-mapped 写法）。飞连分给设备的虚拟地址落在公司自己选的私网里，同一个局域网也是这些网段 */
-    fun isPrivateIPv4(host: String): Boolean {
-        val v4 = when (val address = parse(host)) {
-            null -> return false
-            is Address.V4 -> address.bytes
-            is Address.V6 -> mappedV4(address.bytes) ?: return false
-        }
-        return isPrivateV4(v4)
-    }
+    fun isPrivateIPv4(host: String): Boolean = FeilianNetwork.contains(host)
 
     private fun dotted(bytes: ByteArray): String = bytes.joinToString(".") { (it.toInt() and 0xff).toString() }
 
@@ -206,17 +195,17 @@ object NetPolicy {
     private fun isLoopbackV6(v6: ByteArray): Boolean = v6[15] == 1.toByte() && (0..14).all { v6[it] == 0.toByte() }
 
     /** 100.64.0.0/10 */
-    private fun isTailscaleV4(v4: ByteArray): Boolean = v4[0] == 100.toByte() && (v4[1].toInt() and 0xff) in 64..127
+    fun isTailscaleV4(v4: ByteArray): Boolean = v4[0] == 100.toByte() && (v4[1].toInt() and 0xff) in 64..127
 
     /** 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16 */
-    private fun isPrivateV4(v4: ByteArray): Boolean {
+    fun isPrivateV4(v4: ByteArray): Boolean {
         val first = v4[0].toInt() and 0xff
         val second = v4[1].toInt() and 0xff
         return first == 10 || (first == 172 && second in 16..31) || (first == 192 && second == 168)
     }
 
     /** fd7a:115c:a1e0::/48 */
-    private fun isTailscaleV6(v6: ByteArray): Boolean =
+    fun isTailscaleV6(v6: ByteArray): Boolean =
         v6[0] == 0xfd.toByte() && v6[1] == 0x7a.toByte() && v6[2] == 0x11.toByte() &&
             v6[3] == 0x5c.toByte() && v6[4] == 0xa1.toByte() && v6[5] == 0xe0.toByte()
 }

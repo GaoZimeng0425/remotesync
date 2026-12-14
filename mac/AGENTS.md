@@ -10,15 +10,17 @@ Sources/RemoteSyncCore/           全部逻辑，与界面无关，可单测
   Models.swift                    Message、Peer、LocalConfig、AddressInput
   WireProtocol.swift              线上 DTO 与 JSON 编解码
   ProtocolError.swift             错误码、发送失败的归因与给用户看的原因
-  Router.swift                    端点路由、准入、鉴权、认对端（先发送方令牌头再来源地址，SPEC §3.1）
-  HTTP.swift                      HTTPRequest、HTTPResponse、Receiving 协议
-  HTTPServer.swift                SwiftNIO 接收服务端：请求头阶段做准入与验令牌（准入读注入的连接方式闭包），请求体流式写临时文件，空闲超时
+  RouteTable.swift                连接层的路由表：业务登记端点，准入、令牌、分派、把拒绝翻成响应都做一次；`match` 告诉服务器请求体怎么收
+  Endpoint.swift                  RemoteSync 的端点：方法、路径、要不要令牌、请求体形状，每个端点只写一次，接收端拿它登记、发送端拿它拼路径
+  HTTP.swift                      HTTPRequest、HTTPResponse、RemoteHost、HTTPRejection 协议（连接层只认这一个错误接口）
+  HTTPServer.swift                SwiftNIO 接收服务端：请求头阶段做准入与验令牌（准入问注入的 Admission 闭包），请求体流式写临时文件，空闲超时
   PeerClient.swift                URLSession 发送客户端，带 `X-RemoteSync-From`（自己的令牌，闭包每次现读）让对方认出自己，上传进度报的是已传字节和总长；UploadHandle 是上传的把手，取消发送靠它停掉底层任务；initiate 发起配对并把对端存下来
-  ReceiveService.swift            配对（把请求令牌对上的已有记录一并交给确认框，SPEC §3.4）、收文字、收文件的业务逻辑；PairingCoordinator
+  ReceiveService.swift            配对（把请求令牌对上的已有记录一并交给确认框，SPEC §3.4）、收文字、收文件的业务逻辑；`routes` 把四个端点登记进路由表，解码也在这里；PairingCoordinator
   Sender.swift                    把文字和文件变成排队中的消息并后台送出，入队返回消息 ID；outcome(of:) 等到送达或失败；连不上对方时按当前连接方式先问 Tailscale 或看本机私网地址再说原因；cancelSend 取消还在路上的文件（SPEC §4.3）；onSettled 在一条消息有了结果时叫一次，记录已经不在的不算
   Stores.swift                    AppPaths、ConfigStore、PeerStore、MessageStore、TransferProgress
   Tokens.swift                    令牌生成、校验、BearerToken
-  NetPolicy.swift                 两种连接方式的网段准入（Tailscale 档和飞连档互斥）与地址规范化、私网 IPv4 的判断
+  Admission.swift                 准入接口 Admission（谁能连进来、不放行时回的 403）和两种网络 TailscaleNetwork、FeilianNetwork，各带自己的网段；ConnectionMode.network 按连接方式挑一种，加一种网只加一个类型，和 Android 的 data/Admission.kt 同名同义
+  NetPolicy.swift                 地址解析与规范化、私网 IPv4 和 Tailscale 网段的判断；准入的网段在 Admission.swift
   LocalAddresses.swift            本机网卡上的 IPv4：隧道私网、局域网私网（先默认网卡，读不到再按顺序）、对外报的地址；读系统用 getifaddrs 加 SCDynamicStore，纯函数收列表，测试里注入
   TailscaleStatus.swift           读 `tailscale status --json`，按对端记的地址找到那台设备；带着每台设备此刻的直连地址（`CurAddr`）
   PairCode.swift                 配对二维码的内容与 JSON 拼装（SPEC §3.6）
@@ -66,7 +68,7 @@ scripts/make-icon.swift           生成图标，底色和图形与 Android 的�
 
 ```sh
 cd mac && swift build --product RemoteSync     # 编译
-cd mac && swift test                           # 单测，当前 438 个（Core 的 340 个加 RenderProbe 的 98 个，汇总分两行打印）
+cd mac && swift test                           # 单测，当前 459 个（Core 的 359 个加 RenderProbe 的 100 个，汇总分两行打印）
 cd mac && REMOTESYNC_RENDER_DIR=/tmp/remotesync-render swift test --filter RenderProbe   # 界面离屏渲成 PNG，浅色深色各一张
 zsh mac/build.sh                               # Debug 组包，产物 mac/build/RemoteSync.app
 zsh mac/build.sh --release                     # Release 组包
@@ -87,16 +89,16 @@ zsh mac/scripts/verify-app.sh                  # 真实应用回归，43 项；�
 ## 设计约束
 
 - 逻辑只能进 `RemoteSyncCore` 并带单测。`Sources/RemoteSync/` 里只放视图和 `AppModel` 的界面胶水。
-- `RemoteSyncCore` 用 Swift 6 严格并发。存储是 `@MainActor` 的 `@Observable` 类，界面直接观察它们。NIO 的连接处理器不是主线程的，收尾时跳进 `Task` 调 `Router.handle`，主线程只做落库。
+- `RemoteSyncCore` 用 Swift 6 严格并发。存储是 `@MainActor` 的 `@Observable` 类，界面直接观察它们。NIO 的连接处理器不是主线程的，收尾时跳进 `Task` 调 `RouteTable.handle`，主线程只做落库。
 - 传输进度放在 `TransferProgress` 的内存字典里，不进 `Message.state`。否则每来一个字节都要重写整个 `messages.json`。
 - 消息和令牌的落盘文件在 `~/Library/Application Support/RemoteSync/`。文件内容损坏时另存成 `.corrupt-<时间戳>` 再从空开始，不崩溃也不覆盖。
 - 设置 `REMOTESYNC_DATA_DIR` 可以换数据目录，自动化验证必须用它，不要碰真实数据。
 - 端口改动后调用 `AppModel.restartServer()`。服务端先试监听 `"::"` 双栈，失败再退回 `"0.0.0.0"`。
 - 准入和文件上传的令牌校验必须在请求头阶段做完（`ConnectionHandler.begin`），不能等请求体收完。没过的请求一个字节都不能落盘，`HardeningTests.swift` 守着这条。
-- 连接方式（SPEC §3.1、§5.5）。判断在 `RemoteSyncCore/Models.swift` 的 `ConnectionMode`，飞连一档放行 IPv4 私网加回环（`NetPolicy.isAllowed(host:mode:)`），两档互斥。`LocalConfig.connectionMode` 的键不在、值不是字符串（写成了数字）、原始值不认识，三种都按 tailscale（`try? decodeIfPresent`），不能让整份配置解不出来、把令牌换掉。`ConfigStore` 带着 `ModeSnapshot`，`update` 时同步刷新；准入在 `HTTPServer` 的连接处理器和 `Router` 里都读注入的 `@Sendable () -> ConnectionMode`，AppModel 把 `config.mode`（Sendable 的快照，不是主线程隔离的 config 本体）捕获进闭包传下去，换了设置立刻生效，不用重启接收服务。设置页里这一行在「接收」分组、「这台 Mac 的地址」的上面（SPEC §5.5）：它决定地址行显示什么，两行要挨着。空设备列表那句（`NoPeerView.emptySentence`）也跟方式走。
+- 连接方式（SPEC §3.1、§5.5）。判断在 `RemoteSyncCore/Models.swift` 的 `ConnectionMode`，准入走 `Admission`（`Admission.swift`）：飞连一档放行 IPv4 私网加回环，两档互斥。`LocalConfig.connectionMode` 的键不在、值不是字符串（写成了数字）、原始值不认识，三种都按 tailscale（`try? decodeIfPresent`），不能让整份配置解不出来、把令牌换掉。`ConfigStore` 带着 `ModeSnapshot`，`update` 时同步刷新；准入在 `HTTPServer` 的连接处理器和 `Router` 里都问注入的 `@Sendable () -> any Admission`，AppModel 把 `config.mode`（Sendable 的快照，不是主线程隔离的 config 本体）捕获进闭包、取它的 `network` 传下去，换了设置立刻生效，不用重启接收服务。设置页里这一行在「接收」分组、「这台 Mac 的地址」的上面（SPEC §5.5）：它决定地址行显示什么，两行要挨着。空设备列表那句（`NoPeerView.emptySentence`）也跟方式走。
 - 配对的确认框（SPEC §3.4、§5.5）。`ReceiveService.pair` 在交给确认框之前按请求里的令牌在 `PeerStore` 里找已有的记录，连同请求一起交给 `PairApprover`（`PairingCoordinator.Pending.known`，没有是 nil）。正文在 `ContentView.swift` 的 `PairingConfirmation.message(for:)`：第一句一定带来源地址，令牌对上时第二句换成「它之前和这台 Mac 配对过…」，旧地址取那条记录的 `host`；来源地址过一遍 `NetPolicy.canonicalAddress` 再给用户看（双栈下 IPv4 来源带 `::ffff:` 前缀）。系统弹窗离屏渲不出来，`PairingDialogTests` 钉的是拼正文的函数。确认框挂两份（`ContentView.swift` 里的 `pairingConfirmationAlert`）：一个窗口同时只能挂一个 sheet，「添加设备」的 sheet 开着时挂在主窗口上的那份出不来，2026-12-14 真机上手机一直等到 Mac 回 504「对方没有响应」，而扫码配对时「添加设备」正开着。所以 `AddPeerSheet` 里另挂一份，盖在二维码上面；两份谁来显示在 `PairingConfirmation.shows`，`PairingDialogTests` 守着互斥。盖在二维码上面的样子只能上真机看。
 - 发请求时的 `X-RemoteSync-From` 用的是这台设备此刻的令牌：`BearerToken` 有 `value` 读数，AppModel 把 `config.bearer`（Sendable 快照）捕获进闭包传给 `Sender`、诊断，和取截图、打招呼共用的那份按对端缓存的客户端（`PeerClientCache`），重新生成令牌以后发出去的头里就是新的，不用重启。`PeerClient.ownToken` 是 `@Sendable () -> String`，每次发请求读一次；单测里传 `{ "字面量" }` 或对着一个 `Box` 读。`PeerClientHeaderTests.theHeaderFollowsTheCurrentToken` 用两条只靠令牌头分得出的对端守着这条。
-- 认对端（SPEC §3.1）。发送方每个带 `Authorization` 的请求都带 `X-RemoteSync-From: <自己的令牌>`（`PeerClient(peer:ownToken:)`），`pair` 不带。接收方 `PeerStore.peer(senderToken:from:)` 一条路走完：先按令牌认（`Tokens.constantTimeEquals`），认出而来源地址是新的就把对端挪过去（`move(id:to:)`，host 换规范形式的新地址、addresses 换成只有它）；没带头或对不上再按来源地址认；都对不上抛 `.unauthorized`。`/v1/info` 也走这一条，所以 `Receiving.info(from:)` 拿得到 `RemoteHost`。`PeerStore.upsert` 的合并键在地址之外加了「令牌相等」：按令牌合并时 host、port、name、platform、addresses 照新记录换，id、createdAt、别名留旧的，不并地址；按地址合并的行为一点不变（仍然并 addresses）。
+- 认对端（SPEC §3.1）。发送方每个带 `Authorization` 的请求都带 `X-RemoteSync-From: <自己的令牌>`（`PeerClient(peer:ownToken:)`），`pair` 不带。接收方 `PeerStore.peer(senderToken:from:)` 一条路走完：先按令牌认（`Tokens.constantTimeEquals`），认出而来源地址是新的就把对端挪过去（`move(id:to:)`，host 换规范形式的新地址、addresses 换成只有它）；没带头或对不上再按来源地址认；都对不上抛 `.unauthorized`。`/v1/info` 也走这一条，所以登记的处理器拿得到 `RemoteHost`。`PeerStore.upsert` 的合并键在地址之外加了「令牌相等」：按令牌合并时 host、port、name、platform、addresses 照新记录换，id、createdAt、别名留旧的，不并地址；按地址合并的行为一点不变（仍然并 addresses）。
 - 打招呼（SPEC §4.3）在 `RemoteSyncCore/Announcer.swift`。启动发一轮，之后每 30 秒把本机在当前方式下的地址和上一次比，变了再发一轮；地址读不出来不动也不更新上一次的值。连接方式是飞连时每一轮都发（`probesEveryRound`），不看地址变没变：飞连没有可查的状态，这一次请求通没通就是对端在不在（SPEC §5.5）。每一轮跑完把每台对端的状态交给 `onRound`，通了是 `.reachable`，没通是 `.unreachable(lastSeen:)`，`lastSeen` 是这次运行里最近一次打通的时刻（`now` 可注入）。对端一个都连不上不影响别的，也不抛。客户端和取截图共用 `PeerClientCache` 那份按对端缓存的实例，不每轮新建 URLSession；客户端工厂、地址闭包和间隔都可注入，`AnnouncerTests` 用自己的 URLProtocol 替身（静态状态不和 `StubURLProtocol` 共用，两组并跑互不踩）。
 - 本机地址（SPEC §3.6）在 `RemoteSyncCore/LocalAddresses.swift`：先隧道网卡（`utun` 开头）上的私网 IPv4；没有时退到当前默认网络那张网卡（SCDynamicStore 的 `State:/Network/Global/IPv4` 里的 `PrimaryInterface`，`defaultInterfaceName()` 单独读）上的私网 IPv4——手机上蜂窝网卡的地址也是私网，不能让它排在 Wi-Fi 前面；读不到默认网卡再按传入顺序取普通网卡上第一个私网 IPv4。纯函数收 `[InterfaceAddress]` 加 `defaultInterface:`，`systemAddresses()` 用 getifaddrs 读正在运行的接口上的 IPv4；测试里注入列表和网卡名，别靠真机。
 - 这台机器上的 `tailscale` 命令是一个失效的包装脚本，跑了就失败。飞连方式下所有读 Tailscale 的路径（侧栏轮询、回到前台、添加设备弹窗、诊断第一步、发送失败归因）都不许碰它：`AppModel.refreshTailscale` 按方式短路，`presence(for:)` 在飞连下不碰 Tailscale、看打招呼的上一轮，`Sender`、`ScreenshotPicker`、`Diagnoser` 在飞连方式下把 tailscale 状态当 nil。测试里的 `tailscale` 闭包一律传定死的。
@@ -111,7 +113,7 @@ zsh mac/scripts/verify-app.sh                  # 真实应用回归，43 项；�
 - 删除消息与清空会话（SPEC §4.3、§5.5）走 `MessageRemoval.remove`，移除设备也走它：先删收到的文件所在的目录，再 `MessageStore.remove(ids:)`。Mac 上发出的消息的 `fileURL` 是用户的原文件，永远不删。`Message.isOnTheWay`（已入队或发送中）的消息不给操作入口：两端的投递对已经删掉的消息只是跳过落状态，传输本身停不下来。菜单项由 `Message.actions(fileExists:)` 给出（`MessageAction`），界面照着列表出，`MessageActionTests` 守着规则，Android 的清单是同一组用例。`AppModel.deleteMessage` 和 `clearConversation` 返回 nil 或者一句给用户看的话，界面存进 `actionNotice`（带标题，移除、删除、清空共用一个系统提示框）。会话页只在消息条数不减少时滚到底，删掉一条不跟着滚；`onChange(of:initial:)` 的两参数闭包在初次调用时旧值等于新值，所以判的是「不减少」而不是「增加」。右键菜单是 `NSMenu`，离屏渲不出来，菜单能不能弹出来、同一个视图上挂两个 `confirmationDialog` 会不会互相挤掉，只能上真机看。
 - 取消发送（SPEC §4.3）走 `Sender.cancelSend`：先看库里的记录，调用方手里那份可能是菜单弹出来时的样子，文件在菜单开着的那一会儿传完了就不能再取消；只取消还在路上的文件。然后 `MessageRemoval.remove` 删记录，最后 `UploadHandle.cancel()` 停上传。顺序不能反：记录存不下来时抛出去，上传不能停。`UploadHandle` 在 `deliver` 查得到对端以后、任何挂起点以前就登记进 `uploads`，取消赶在建连接以前也找得到它。它记着「已经要求取消」，`UploadTask.run` 建好任务先 `install` 再 `resume()`。`deliver` 开头查记录还在不在，排队中被取消的文件不会发出去；`catch` 里再查一次，取消以后迟到的失败不标。对方一个字节都不读、写卡在半路时，停上传靠的是 `URLSessionTask.cancel()`。`CancelSendTests` 和 Android 的 `CancelSendTest` 是同一组情形，一端加用例另一端同步加；经过 `AppModel` 的那两条在 `RenderProbe` 目标的 `MessageDeletionTests` 里。
 - 传输速度和剩余时间（SPEC §5.5）的算法在 `RemoteSyncCore/TransferTracker.swift`，和 Android 的 `data/TransferTracker.kt` 是同一套规则，`TransferTrackerTests`、`TransferTextTests` 和 Android 的 `TransferTrackerTest`、`TransferTextTest` 是同一组输入与期望值，一端加用例另一端同步加。时间由调用方注入，`Sender.throttle(for:)` 里才读单调时钟（`ProcessInfo.processInfo.systemUptime`）。`UploadTask` 的进度回调报的是已传字节和总长，不在那一层算比例。整百分比用整数算（`sent * 100 / total`），传完时它到 100，所以传完一定上报，不用另判。算不出速度时剩余时间也是 nil，哪怕已经传完：一秒内传完的小文件末了那一行只有「100%」。
-- 取截图（SPEC §3.4、§5.5）只有 Android 提供端点。Mac 的 `Router.handle` 不加分支，三个路径照未知路径回 404，`EndToEndTests.screenshotPathsAreUnknownOnTheMacSide` 守着这条。入口显不显示看 `Peer.offersScreenshots`：对端的 `platform` 是 nil 或空串（不知道）时也显示，列表回了 404 才知道对方不是 Android。三个请求在 `PeerClient`，按对端缓存的 `PeerClient` 在 `AppModel.swift` 末尾的 `ScreenshotSessions`，和 `Sender.client(for:)` 一个做法。失败的话在 `ScreenshotText`：对方明确回的 403 `screenshots_off` 和 404 有固定的话，不问 Tailscale；其余的先问 Tailscale 再照 §5.1 说。拼成整句时原因末尾自己带着句号就不再加，`FailureText.describe` 的输出两种都有。浮窗的状态在 `ScreenshotPicker`，网络和 Tailscale 都靠闭包注入，`tailscale` 闭包默认真查，单测里传定死的。取回是叫对方把截图当一条普通的文件消息发过来，请求方不另写接收的路径。`ScreenshotPickerTests`、`ScreenshotClientTests`、`ScreenshotCodingTests` 守着这些，`ScreenshotCodingTests` 和 Android 的 `ScreenshotCodingTest` 是同一组字面量。
+- 取截图（SPEC §3.4、§5.5）只有 Android 提供端点。Mac 的 `Endpoint` 里有取截图的三个端点（客户端要拼路径），但 `ReceiveService.routes` 不登记它们，照未知路径回 404，`EndToEndTests.screenshotPathsAreUnknownOnTheMacSide` 守着这条。入口显不显示看 `Peer.offersScreenshots`：对端的 `platform` 是 nil 或空串（不知道）时也显示，列表回了 404 才知道对方不是 Android。三个请求在 `PeerClient`，按对端缓存的 `PeerClient` 在 `AppModel.swift` 末尾的 `ScreenshotSessions`，和 `Sender.client(for:)` 一个做法。失败的话在 `ScreenshotText`：对方明确回的 403 `screenshots_off` 和 404 有固定的话，不问 Tailscale；其余的先问 Tailscale 再照 §5.1 说。拼成整句时原因末尾自己带着句号就不再加，`FailureText.describe` 的输出两种都有。浮窗的状态在 `ScreenshotPicker`，网络和 Tailscale 都靠闭包注入，`tailscale` 闭包默认真查，单测里传定死的。取回是叫对方把截图当一条普通的文件消息发过来，请求方不另写接收的路径。`ScreenshotPickerTests`、`ScreenshotClientTests`、`ScreenshotCodingTests` 守着这些，`ScreenshotCodingTests` 和 Android 的 `ScreenshotCodingTest` 是同一组字面量。
 - `TransferProgress.Entry` 标了 `nonisolated`。它是 `@MainActor` 类的嵌套类型，不标会跟着隔离到主线程，上传回调所在的线程上就构造不了它。这是 Swift 6.1 起的写法，本机的工具链是 6.4.2。
 - 速度和剩余时间的写法自己写（`Formatters.speed`、`remaining`、`transferLine`），不用 `ByteCountFormatter`。2026-12-10 在 zh_CN 下实测，它把 1500 字节写成「2 KB」、0 写成「Zero KB」，KB 这一档不带小数；Android 的 `formatShortFileSize` 写的是「1.5 kB」。两端对不上，所以按 SPEC §5.5 的规则各写一份。`Formatters.fileSize` 没动，文件大小照旧用它，空文件在这台机器上显示「Zero KB」是已知的。
 - 发送中的文件气泡状态行是定宽的，`FileBubble` 上三个常量：文字格 198、进度条 88、整行 294。文字变长变短气泡宽度不变，气泡最宽 372，在 380 的封顶之内。`stateLine` 是 internal 而不是 private，`Tests/RenderProbe/TransferLineTests.swift` 要渲真实的它量宽度。

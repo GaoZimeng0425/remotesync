@@ -12,7 +12,7 @@ import Testing
 
     /// 接收方起在随机端口上，并把配置里的端口改成实际端口
     func startServer(_ harness: Harness) async throws -> Duo {
-        let server = HTTPServer(receiver: harness.service, options: .init(port: 0, incomingDirectory: harness.paths.incomingDirectory, bearer: harness.config.bearer))
+        let server = HTTPServer(routes: harness.service.routes, options: .init(port: 0, incomingDirectory: harness.paths.incomingDirectory, bearer: harness.config.bearer))
         let port = try await server.start()
         try harness.config.update { $0.port = port }
         return Duo(host: harness, server: server, port: port)
@@ -298,7 +298,7 @@ import Testing
         var big = URLRequest(url: try #require(URL(string: "\(base)/v1/messages")))
         big.httpMethod = "POST"
         big.setValue("Bearer \(host.config.config.token)", forHTTPHeaderField: "Authorization")
-        big.httpBody = Data(repeating: 0x20, count: Router.textLimit + 1)
+        big.httpBody = Data(repeating: 0x20, count: Endpoint.textLimit + 1)
         #expect(try await send(big).status == 413)
         let again = try await send(info)
         #expect(again.status == 200)
@@ -312,19 +312,19 @@ import Testing
         let base = "http://127.0.0.1:\(a.port)"
         let token = host.config.config.token
 
-        var list = URLRequest(url: try #require(URL(string: "\(base)\(Router.screenshotsPath)")))
+        var list = URLRequest(url: try #require(URL(string: "\(base)\(Endpoint.screenshotList.path)")))
         list.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let listed = try await send(list)
         #expect(listed.status == 404)
         #expect(try JSONDecoder().decode(ErrorResponse.self, from: listed.data).error == "not_found")
 
-        var thumbnail = URLRequest(url: try #require(URL(string: "\(base)\(Router.screenshotThumbnailPath(id: "7"))")))
+        var thumbnail = URLRequest(url: try #require(URL(string: "\(base)\(Endpoint.screenshotThumbnailPath(id: "7"))")))
         thumbnail.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let thumb = try await send(thumbnail)
         #expect(thumb.status == 404)
         #expect(try JSONDecoder().decode(ErrorResponse.self, from: thumb.data).error == "not_found")
 
-        var fetch = URLRequest(url: try #require(URL(string: "\(base)\(Router.screenshotFetchPath(id: "7"))")))
+        var fetch = URLRequest(url: try #require(URL(string: "\(base)\(Endpoint.screenshotFetchPath(id: "7"))")))
         fetch.httpMethod = "POST"
         fetch.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let fetched = try await send(fetch)
@@ -357,8 +357,8 @@ import Testing
     @Test func outcomeReturnsDeliveredOverLoopback() async throws {
         let hostA = try Harness(deviceName: "甲")
         let hostB = try Harness(deviceName: "乙")
-        let serverA = HTTPServer(receiver: hostA.service, options: .init(port: 0, incomingDirectory: hostA.paths.incomingDirectory, bearer: hostA.config.bearer))
-        let serverB = HTTPServer(receiver: hostB.service, options: .init(port: 0, incomingDirectory: hostB.paths.incomingDirectory, bearer: hostB.config.bearer))
+        let serverA = HTTPServer(routes: hostA.service.routes, options: .init(port: 0, incomingDirectory: hostA.paths.incomingDirectory, bearer: hostA.config.bearer))
+        let serverB = HTTPServer(routes: hostB.service.routes, options: .init(port: 0, incomingDirectory: hostB.paths.incomingDirectory, bearer: hostB.config.bearer))
         let portA = try await serverA.start()
         let portB = try await serverB.start()
         defer { Task { await serverA.stop(); await serverB.stop() } }

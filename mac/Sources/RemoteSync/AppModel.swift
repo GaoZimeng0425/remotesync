@@ -209,8 +209,8 @@ final class AppModel {
         }
         let mode = config.mode
         let server = HTTPServer(
-            receiver: service,
-            options: .init(port: config.config.port, incomingDirectory: paths.incomingDirectory, bearer: config.bearer, mode: { mode.current })
+            routes: service.routes,
+            options: .init(port: config.config.port, incomingDirectory: paths.incomingDirectory, bearer: config.bearer, admission: { mode.current.network })
         )
         self.server = server
         do {

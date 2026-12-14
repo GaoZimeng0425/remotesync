@@ -138,13 +138,13 @@ final class RawConnection: @unchecked Sendable {
     ) async throws -> HTTPServer {
         var options = HTTPServer.Options(port: port, incomingDirectory: harness.paths.incomingDirectory, bearer: harness.config.bearer)
         configure(&options)
-        let server = HTTPServer(receiver: harness.service, options: options)
+        let server = HTTPServer(routes: harness.service.routes, options: options)
         _ = try await server.start()
         return server
     }
 
     private func uploadRequest(to port: Int, token: String?, fileName: String = "大文件.bin", byteCount: Int) throws -> URLRequest {
-        var request = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(port)\(Router.filesPath)")))
+        var request = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(port)\(Endpoint.files.path)")))
         request.httpMethod = "POST"
         request.setValue(token.map { "Bearer \($0)" }, forHTTPHeaderField: "Authorization")
         let meta = FileMeta(fileName: fileName, mimeType: "application/octet-stream", fileSize: Int64(byteCount))
@@ -156,7 +156,7 @@ final class RawConnection: @unchecked Sendable {
     private func uploadHead(token: String, byteCount: Int) -> String {
         let meta = FileMeta(fileName: "传一半.bin", mimeType: "application/octet-stream", fileSize: Int64(byteCount))
         let lines = [
-            "POST \(Router.filesPath) HTTP/1.1",
+            "POST \(Endpoint.files.path) HTTP/1.1",
             "Host: localhost",
             "Content-Length: \(byteCount)",
             "Authorization: Bearer \(token)",
@@ -303,7 +303,7 @@ final class RawConnection: @unchecked Sendable {
 
         let json = try JSONEncoder().encode(TextPayload(id: UUID(), text: "传完文件接着发", createdAt: 1))
         let head = [
-            "POST \(Router.messagesPath) HTTP/1.1",
+            "POST \(Endpoint.messages.path) HTTP/1.1",
             "Host: localhost",
             "Content-Type: application/json",
             "Content-Length: \(json.count)",
@@ -327,7 +327,7 @@ final class RawConnection: @unchecked Sendable {
 
     @Test func interruptedMessagesAreRedeliveredAtLaunch() async throws {
         let hostA = try Harness(deviceName: "甲")
-        let serverA = HTTPServer(receiver: hostA.service, options: .init(port: 0, incomingDirectory: hostA.paths.incomingDirectory, bearer: hostA.config.bearer))
+        let serverA = HTTPServer(routes: hostA.service.routes, options: .init(port: 0, incomingDirectory: hostA.paths.incomingDirectory, bearer: hostA.config.bearer))
         let portA = try await serverA.start()
         defer { Task { await serverA.stop() } }
         hostA.service.pairApprover = ScriptedApprover(decision: true)

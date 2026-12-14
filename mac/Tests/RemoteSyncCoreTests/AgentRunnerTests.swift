@@ -39,8 +39,8 @@ import Testing
     private func pair() async throws -> Duo {
         let a = try Harness(deviceName: "甲")
         let b = try Harness(deviceName: "乙")
-        let serverA = HTTPServer(receiver: a.service, options: .init(port: 0, incomingDirectory: a.paths.incomingDirectory, bearer: a.config.bearer))
-        let serverB = HTTPServer(receiver: b.service, options: .init(port: 0, incomingDirectory: b.paths.incomingDirectory, bearer: b.config.bearer))
+        let serverA = HTTPServer(routes: a.service.routes, options: .init(port: 0, incomingDirectory: a.paths.incomingDirectory, bearer: a.config.bearer))
+        let serverB = HTTPServer(routes: b.service.routes, options: .init(port: 0, incomingDirectory: b.paths.incomingDirectory, bearer: b.config.bearer))
         let portA = try await serverA.start()
         let portB = try await serverB.start()
         try a.config.update { $0.port = portA }

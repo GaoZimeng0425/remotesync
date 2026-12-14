@@ -1,7 +1,7 @@
 package dev.local.remotesync.net
 
 import dev.local.remotesync.data.ErrorResponse
-import dev.local.remotesync.data.ProtocolError
+import dev.local.remotesync.data.Rejection
 import dev.local.remotesync.data.Wire
 import java.io.File
 
@@ -14,6 +14,8 @@ class Request(
     val body: ByteArray? = null,
     val upload: File? = null,
     val remoteAddress: String? = null,
+    /** 路径模板里 `{名字}` 那一段取出来的值，按名字给处理器 */
+    val pathParameters: Map<String, String> = emptyMap(),
 ) {
     val bearerToken: String?
         get() {
@@ -23,6 +25,9 @@ class Request(
         }
 }
 
+/** 敲门的人：来源地址，和它在 `X-RemoteSync-From` 里自报的令牌。没带头是 null（SPEC §3.1） */
+class Remote(val address: String, val senderToken: String?)
+
 class Response(val status: Int, val headers: Map<String, String>, val body: ByteArray) {
     companion object {
         fun json(bytes: ByteArray, status: Int = 200) = Response(
@@ -31,6 +36,6 @@ class Response(val status: Int, val headers: Map<String, String>, val body: Byte
             body = bytes,
         )
 
-        fun error(error: ProtocolError) = json(Wire.encode(ErrorResponse(error.code, error.message)), error.status)
+        fun error(error: Rejection) = json(Wire.encode(ErrorResponse(error.code, error.message)), error.status)
     }
 }

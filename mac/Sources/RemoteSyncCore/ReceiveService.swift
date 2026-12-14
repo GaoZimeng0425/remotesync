@@ -7,7 +7,7 @@ public protocol PairApprover: Sendable {
 }
 
 @MainActor
-public final class ReceiveService: Receiving {
+public final class ReceiveService {
     public struct ResolvedPeer: Sendable {
         public var host: String
         public var platform: String?
@@ -40,13 +40,49 @@ public final class ReceiveService: Receiving {
         self.paths = paths
     }
 
+    /// 这台设备提供的端点（SPEC §3.2）。服务器收请求体和分派都看它，处理器都跳回主线程干活。
+    /// 处理器拿着服务，服务不存表：拿着表的人不用另外记着持有服务，也不会互相引用 */
+    public var routes: RouteTable {
+        var table = RouteTable(authorize: { [config] token in
+            await Tokens.constantTimeEquals(Tokens.normalize(token), config.config.token)
+        })
+        table.route(Endpoint.info, handler: serve { service, _, remote in
+            .json(try await service.info(from: remote))
+        })
+        table.route(Endpoint.pair, handler: serve { service, request, remote in
+            .json(try await service.pair(try service.decodeBody(PairRequest.self, from: request), from: remote))
+        })
+        table.route(Endpoint.messages, handler: serve { service, request, remote in
+            .json(try await service.receiveText(try service.decodeBody(TextPayload.self, from: request), from: remote))
+        })
+        table.route(Endpoint.files, handler: serve { service, request, remote in
+            guard let temporaryURL = request.uploadURL else { throw ProtocolError.badRequest("缺少文件内容") }
+            let meta = try FileMeta(headerValue: request.headers["x-remotesync-meta"] ?? "")
+            return .json(try await service.receiveFile(meta, at: temporaryURL, from: remote))
+        })
+        return table
+    }
+
+    private func serve(
+        _ handle: @escaping @MainActor (ReceiveService, HTTPRequest, RemoteHost) async throws -> HTTPResponse
+    ) -> RouteTable.Handler {
+        { request, remote in try await handle(self, request, remote) }
+    }
+
+    /// 小请求体的解码（SPEC §3.4）：缺了回 400，超过上限回 413，解不出来回 400 */
+    private func decodeBody<T: Decodable>(_ type: T.Type, from request: HTTPRequest) throws -> T {
+        guard let body = request.body else { throw ProtocolError.badRequest("缺少请求内容") }
+        guard body.count <= Endpoint.textLimit else { throw ProtocolError.tooLarge }
+        do {
+            return try Wire.decoder.decode(T.self, from: body)
+        } catch {
+            throw ProtocolError.badRequest("内容无法解析")
+        }
+    }
+
     public func info(from remote: RemoteHost) async throws -> InfoResponse {
         _ = try peers.peer(senderToken: remote.senderToken, from: remote.address)
         return InfoResponse(deviceName: config.config.deviceName, port: config.config.port)
-    }
-
-    public func authorize(_ token: String) async -> Bool {
-        Tokens.constantTimeEquals(Tokens.normalize(token), config.config.token)
     }
 
     public func pair(_ request: PairRequest, from remote: RemoteHost) async throws -> PairResponse {

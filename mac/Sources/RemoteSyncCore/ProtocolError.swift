@@ -1,9 +1,9 @@
 import Foundation
 
 /// 接收方按协议返回的错误：每个都对应一个 HTTP 状态码和一个稳定的错误码（SPEC §3.5）
-public enum ProtocolError: Error, Sendable, Hashable {
+public enum ProtocolError: Error, Sendable, Hashable, HTTPRejection {
     case unauthorized
-    case forbiddenNetwork(ConnectionMode)
+    case forbiddenNetwork(String)
     case declined
     case notInForeground
     case busy
@@ -45,7 +45,7 @@ public enum ProtocolError: Error, Sendable, Hashable {
     public var message: String {
         switch self {
         case .unauthorized: "配对已失效"
-        case .forbiddenNetwork(let mode): mode == .feilian ? "只接受来自飞连或局域网的连接" : "只接受来自 Tailscale 网络的连接"
+        case .forbiddenNetwork(let text): text
         case .declined: "对方拒绝了配对"
         case .notInForeground: "对方需要先打开 RemoteSync"
         case .busy: "对方正忙"

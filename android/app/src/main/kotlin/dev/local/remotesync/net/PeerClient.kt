@@ -37,11 +37,11 @@ class PeerClient(
     private val readTimeout: Duration = requestTimeout,
 ) {
     suspend fun fetchInfo(): InfoResponse =
-        exchange(open(peer.host, peer.port, "GET", Router.infoPath, requestTimeout), null).decode()
+        exchange(open(peer.host, peer.port, "GET", Endpoint.INFO.path, requestTimeout), null).decode()
 
     suspend fun sendText(payload: TextPayload): Receipt {
         val bytes = Wire.encode(payload)
-        val connection = open(peer.host, peer.port, "POST", Router.messagesPath, requestTimeout).apply {
+        val connection = open(peer.host, peer.port, "POST", Endpoint.MESSAGES.path, requestTimeout).apply {
             setRequestProperty("Content-Type", Wire.contentType)
             setFixedLengthStreamingMode(bytes.size)
         }
@@ -55,7 +55,7 @@ class PeerClient(
         onConnect: (HttpURLConnection) -> Unit = {},
         cancelled: () -> Boolean = { false },
     ): Receipt {
-        val connection = open(peer.host, peer.port, "POST", Router.filesPath, uploadTimeout).apply {
+        val connection = open(peer.host, peer.port, "POST", Endpoint.FILES.path, uploadTimeout).apply {
             setRequestProperty("Content-Type", "application/octet-stream")
             setRequestProperty(FileMeta.headerName, meta.headerValue)
             setFixedLengthStreamingMode(file.length())
@@ -109,7 +109,7 @@ class PeerClient(
                 throw SendFailure.Transport("地址「$trimmed」或端口 $port 不合法，请检查后重试。")
             }
             val bytes = Wire.encode(PairRequest(announcing.deviceName, announcing.port, announcing.token))
-            val connection = URL("http://${Peer.bracketed(trimmed)}:$port${Router.pairPath}").openConnection() as HttpURLConnection
+            val connection = URL("http://${Peer.bracketed(trimmed)}:$port${Endpoint.PAIR.path}").openConnection() as HttpURLConnection
             connection.requestMethod = "POST"
             connection.doOutput = true
             connection.connectTimeout = 15.seconds.inWholeMilliseconds.toInt()

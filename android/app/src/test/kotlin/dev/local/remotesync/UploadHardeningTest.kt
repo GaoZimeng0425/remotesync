@@ -4,7 +4,7 @@ import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
-import dev.local.remotesync.net.Router
+import dev.local.remotesync.net.Endpoint
 import dev.local.remotesync.net.ServerState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -32,7 +32,7 @@ class UploadHardeningTest {
     }
 
     private fun upload(port: Int, token: String?, byteCount: Int) =
-        http("POST", "http://127.0.0.1:$port${Router.filesPath}", uploadHeaders(token, byteCount), ByteArray(byteCount) { 0x41 })
+        http("POST", "http://127.0.0.1:$port${Endpoint.FILES.path}", uploadHeaders(token, byteCount), ByteArray(byteCount) { 0x41 })
 
     @Test
     fun unauthorizedUploadNeverTouchesDisk() = runBlocking {
@@ -179,7 +179,7 @@ class UploadHardeningTest {
     fun forbiddenBodyWithinTheLimitIsDrainedAndAnswered() = runBlocking {
         val host = Harness("甲")
         try {
-            val server = host.startServer(discardLimit = 32 shl 20, admission = { false })
+            val server = host.startServer(discardLimit = 32 shl 20, admission = { nobody })
             val total = 24 shl 20
             val connection = RawConnection(server.port!!)
             connection.send(uploadHead(host.config.config.token, total))
@@ -211,7 +211,7 @@ class UploadHardeningTest {
     fun forbiddenOversizedBodyIsDiscardedUpToTheLimitThenClosed() = runBlocking {
         val host = Harness("甲")
         try {
-            val server = host.startServer(discardLimit = 1 shl 10, admission = { false })
+            val server = host.startServer(discardLimit = 1 shl 10, admission = { nobody })
             val total = 128L shl 20
             val connection = RawConnection(server.port!!)
             connection.send(uploadHead(host.config.config.token, total.toInt()))
@@ -268,7 +268,7 @@ class UploadHardeningTest {
 
                 val body = Wire.encode(TextPayload(newId(), "text", "传完文件接着发", 1))
                 val head = listOf(
-                    "POST ${Router.messagesPath} HTTP/1.1",
+                    "POST ${Endpoint.MESSAGES.path} HTTP/1.1",
                     "Host: localhost",
                     "Content-Type: ${Wire.contentType}",
                     "Content-Length: ${body.size}",

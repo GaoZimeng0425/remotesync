@@ -87,7 +87,7 @@ private final class SilentPeer: @unchecked Sendable {
     /// 接收方起在随机端口上。发送端有自己的一套库，接收端也按来源地址登记一条
     private func makeEnv() async throws -> Env {
         let receiver = try Harness(deviceName: "甲")
-        let server = HTTPServer(receiver: receiver.service, options: .init(port: 0, incomingDirectory: receiver.paths.incomingDirectory, bearer: receiver.config.bearer))
+        let server = HTTPServer(routes: receiver.service.routes, options: .init(port: 0, incomingDirectory: receiver.paths.incomingDirectory, bearer: receiver.config.bearer))
         let port = try await server.start()
         let senderRoot = makeTempDirectory()
         let peers = PeerStore(fileURL: senderRoot.appending(path: "peers.json"))

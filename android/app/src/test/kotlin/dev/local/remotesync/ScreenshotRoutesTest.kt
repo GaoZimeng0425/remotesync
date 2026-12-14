@@ -8,7 +8,7 @@ import dev.local.remotesync.data.ScreenshotSource
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.net.Request
 import dev.local.remotesync.net.Response
-import dev.local.remotesync.net.Router
+import dev.local.remotesync.net.Endpoint
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -16,7 +16,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.File
 
-/** 直接拿构造好的请求打 Router，覆盖截图三个端点的鉴权、开关与分支 */
+/** 直接拿构造好的请求打接收端的路由表，覆盖截图三个端点的鉴权、开关与分支 */
 class ScreenshotRoutesTest {
     private lateinit var h: Harness
     private lateinit var source: FakeSource
@@ -57,7 +57,7 @@ class ScreenshotRoutesTest {
         return Request(method, path, headers, remoteAddress = host)
     }
 
-    private fun handle(request: Request): Response = runBlocking { Router.handle(request, h.receiver) }
+    private fun handle(request: Request): Response = runBlocking { h.receiver.routes.handle(request) }
 
     private fun error(response: Response): String = Wire.decode<ErrorResponse>(response.body).error
 
@@ -68,7 +68,7 @@ class ScreenshotRoutesTest {
         screenshotsAllowed = false
         photoPermissionGranted = true
 
-        val list = handle(request("GET", Router.screenshotsPath))
+        val list = handle(request("GET", Endpoint.SCREENSHOTS.path))
         val thumbnail = handle(request("GET", "/v1/screenshots/9/thumbnail"))
         val fetch = handle(request("POST", "/v1/screenshots/9/fetch"))
 
@@ -84,7 +84,7 @@ class ScreenshotRoutesTest {
     fun `开关开着有权限时列表回 200，顺序和假的来源给的一样`() {
         on()
 
-        val response = handle(request("GET", Router.screenshotsPath))
+        val response = handle(request("GET", Endpoint.SCREENSHOTS.path))
         assertEquals(200, response.status)
         assertEquals(ScreenshotPage(source.recent), Wire.decode<ScreenshotPage>(response.body))
     }
@@ -142,7 +142,7 @@ class ScreenshotRoutesTest {
         assertEquals(401, wrongToken.status)
         assertEquals("unauthorized", error(wrongToken))
 
-        for (path in listOf(Router.screenshotsPath, "/v1/screenshots/9/thumbnail", "/v1/screenshots/9/fetch")) {
+        for (path in listOf(Endpoint.SCREENSHOTS.path, "/v1/screenshots/9/thumbnail", "/v1/screenshots/9/fetch")) {
             val method = if (path.endsWith("/fetch")) "POST" else "GET"
             val response = handle(request(method, path, token = null))
             assertEquals("「$path」不带令牌应该回 401", 401, response.status)
@@ -156,7 +156,7 @@ class ScreenshotRoutesTest {
         on()
 
         val replies = listOf(
-            request("GET", Router.screenshotsPath, host = "100.64.9.9"),
+            request("GET", Endpoint.SCREENSHOTS.path, host = "100.64.9.9"),
             request("GET", "/v1/screenshots/9/thumbnail", host = "100.64.9.9"),
             request("POST", "/v1/screenshots/9/fetch", host = "100.64.9.9"),
         ).map(::handle)
@@ -170,7 +170,7 @@ class ScreenshotRoutesTest {
 
         // 开关关着也一样，先认对端，不让对不上号的来源看出开关的状态
         screenshotsAllowed = false
-        for (path in listOf(Router.screenshotsPath, "/v1/screenshots/9/thumbnail", "/v1/screenshots/9/fetch")) {
+        for (path in listOf(Endpoint.SCREENSHOTS.path, "/v1/screenshots/9/thumbnail", "/v1/screenshots/9/fetch")) {
             val method = if (path.endsWith("/fetch")) "POST" else "GET"
             val reply = handle(request(method, path, host = "100.64.9.9"))
             assertEquals(401, reply.status)
@@ -195,7 +195,7 @@ class ScreenshotRoutesTest {
     fun `POST 打列表、GET 打取回都回 404`() {
         on()
 
-        assertEquals(404, handle(request("POST", Router.screenshotsPath)).status)
+        assertEquals(404, handle(request("POST", Endpoint.SCREENSHOTS.path)).status)
         assertEquals(404, handle(request("GET", "/v1/screenshots/9/fetch")).status)
     }
 
@@ -204,7 +204,7 @@ class ScreenshotRoutesTest {
         screenshotsAllowed = true
         photoPermissionGranted = false
 
-        val response = handle(request("GET", Router.screenshotsPath))
+        val response = handle(request("GET", Endpoint.SCREENSHOTS.path))
 
         assertEquals(403, response.status)
         assertEquals("screenshots_off", error(response))
@@ -223,7 +223,7 @@ class ScreenshotRoutesTest {
         on()
 
         for ((method, path) in listOf(
-            "GET" to Router.screenshotsPath,
+            "GET" to Endpoint.SCREENSHOTS.path,
             "GET" to "/v1/screenshots/9/thumbnail",
             "POST" to "/v1/screenshots/9/fetch",
         )) {

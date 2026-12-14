@@ -53,9 +53,9 @@ struct PeerClientHeaderTests {
     @Test func authorizedRequestsCarryTheSenderTokenHeader() async throws {
         HeaderStub.set { request in
             switch request.url?.path {
-            case Router.infoPath:
+            case Endpoint.info.path:
                 (200, [:], Data(#"{"app":"remotesync","protocol":1,"deviceName":"对方","port":1}"#.utf8))
-            case Router.messagesPath:
+            case Endpoint.messages.path:
                 (200, [:], Data(#"{"id":"0F3A9C2E-5B41-4F8D-9A27-6C1D2E3F4A5B","receivedAt":5}"#.utf8))
             default:
                 (404, [:], Data(#"{"error":"not_found","message":"接口不存在"}"#.utf8))
@@ -74,7 +74,7 @@ struct PeerClientHeaderTests {
 
     /// 配对走的是静态的 request：那边从不加 X-RemoteSync-From，Authorization 也不带
     @Test func thePairRequestCarriesNoSenderTokenHeader() throws {
-        let request = try PeerClient.request(for: Peer(name: "x", host: "100.64.1.8", port: 1, token: ""), path: Router.pairPath, timeout: nil)
+        let request = try PeerClient.request(for: Peer(name: "x", host: "100.64.1.8", port: 1, token: ""), path: Endpoint.pair.path, timeout: nil)
         #expect(request.value(forHTTPHeaderField: "X-RemoteSync-From") == nil)
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
     }
@@ -85,7 +85,7 @@ struct PeerClientHeaderTests {
     @Test func theHeaderFollowsTheCurrentToken() async throws {
         let receiver = try Harness(deviceName: "甲")
         let server = HTTPServer(
-            receiver: receiver.service, options: .init(port: 0, incomingDirectory: receiver.paths.incomingDirectory, bearer: receiver.config.bearer)
+            routes: receiver.service.routes, options: .init(port: 0, incomingDirectory: receiver.paths.incomingDirectory, bearer: receiver.config.bearer)
         )
         let port = try await server.start()
         defer { Task { await server.stop() } }

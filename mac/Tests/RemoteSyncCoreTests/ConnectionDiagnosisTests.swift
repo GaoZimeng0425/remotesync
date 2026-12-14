@@ -209,7 +209,7 @@ import Testing
     @Test func aReachablePeerAnswersItsNameInMilliseconds() async throws {
         let receiver = try Harness(deviceName: "客厅的 Mac")
         let server = HTTPServer(
-            receiver: receiver.service, options: .init(port: 0, incomingDirectory: receiver.paths.incomingDirectory, bearer: receiver.config.bearer)
+            routes: receiver.service.routes, options: .init(port: 0, incomingDirectory: receiver.paths.incomingDirectory, bearer: receiver.config.bearer)
         )
         let port = try await server.start()
         defer { Task { await server.stop() } }
@@ -226,7 +226,7 @@ import Testing
     @Test func aPeerThatDoesNotKnowThisDeviceRejectsTheProbe() async throws {
         let receiver = try Harness(deviceName: "客厅的 Mac")
         let server = HTTPServer(
-            receiver: receiver.service, options: .init(port: 0, incomingDirectory: receiver.paths.incomingDirectory, bearer: receiver.config.bearer)
+            routes: receiver.service.routes, options: .init(port: 0, incomingDirectory: receiver.paths.incomingDirectory, bearer: receiver.config.bearer)
         )
         let port = try await server.start()
         defer { Task { await server.stop() } }

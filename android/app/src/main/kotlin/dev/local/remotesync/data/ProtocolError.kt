@@ -4,22 +4,26 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
+/** 处理器抛出的、要按状态码回给对方的拒绝（SPEC §3.5）。连接层只认这一个，错误码由业务定义 */
+interface Rejection {
+    val status: Int
+    val code: String
+    val message: String
+}
+
 /**
  * 接收方按协议返回的错误：每个都对应一个 HTTP 状态码和一个稳定的错误码（SPEC §3.5）。
  * [message] 是给对方设备上的用户看的说明。
  */
-sealed class ProtocolError(val status: Int, val code: String, override val message: String) : Exception(message) {
+sealed class ProtocolError(
+    override val status: Int,
+    override val code: String,
+    override val message: String,
+) : Exception(message), Rejection {
     data object Unauthorized : ProtocolError(401, "unauthorized", "配对已失效")
 
-    /** 说明按本机的连接方式给（SPEC §5.1） */
-    class ForbiddenNetwork(mode: ConnectionMode) : ProtocolError(
-        403,
-        "forbidden_network",
-        when (mode) {
-            ConnectionMode.Tailscale -> "只接受来自 Tailscale 网络的连接"
-            ConnectionMode.Feilian -> "只接受来自飞连或局域网的连接"
-        },
-    )
+    /** 说明由准入的那种网给（SPEC §5.1） */
+    class ForbiddenNetwork(message: String) : ProtocolError(403, "forbidden_network", message)
     data object Declined : ProtocolError(403, "declined", "对方拒绝了配对")
     data object NotInForeground : ProtocolError(409, "not_in_foreground", "对方需要先打开 RemoteSync")
     data object Busy : ProtocolError(409, "busy", "对方正忙")

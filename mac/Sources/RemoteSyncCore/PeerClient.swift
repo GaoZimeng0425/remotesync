@@ -32,14 +32,14 @@ public struct PeerClient: Sendable {
     }
 
     public func fetchInfo() async throws -> InfoResponse {
-        var request = try request(for: Router.infoPath)
+        var request = try request(for: Endpoint.info.path)
         request.httpMethod = "GET"
         return try await send(request, as: InfoResponse.self)
     }
 
     /// 诊断连接用：问对方的 `/v1/info`，最多等 [timeout] 秒，顺便量这一趟用了多少毫秒
     public func probe(timeout: TimeInterval) async throws -> Diagnoser.Reply {
-        var request = try request(for: Router.infoPath, timeout: timeout)
+        var request = try request(for: Endpoint.info.path, timeout: timeout)
         request.httpMethod = "GET"
         let started = ContinuousClock.now
         let info = try await send(request, as: InfoResponse.self)
@@ -52,7 +52,7 @@ public struct PeerClient: Sendable {
     }
 
     public func sendText(_ payload: TextPayload) async throws -> Receipt {
-        var request = try request(for: Router.messagesPath)
+        var request = try request(for: Endpoint.messages.path)
         request.setValue(Wire.contentType, forHTTPHeaderField: "Content-Type")
         request.httpBody = try Wire.encode(payload)
         return try await send(request, as: Receipt.self)
@@ -64,7 +64,7 @@ public struct PeerClient: Sendable {
         progress: (@Sendable (_ sent: Int64, _ total: Int64) -> Void)? = nil,
         handle: UploadHandle? = nil
     ) async throws -> Receipt {
-        var request = try request(for: Router.filesPath)
+        var request = try request(for: Endpoint.files.path)
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue(meta.headerValue, forHTTPHeaderField: FileMeta.headerName)
         let reply = try await UploadTask.run(request: request, fileURL: fileURL, session: session, progress: progress, handle: handle)
@@ -73,14 +73,14 @@ public struct PeerClient: Sendable {
 
     /// 对方最近的截图，最新的在前（SPEC §3.4，只有 Android 提供）
     public func screenshots() async throws -> [Screenshot] {
-        var request = try request(for: Router.screenshotsPath)
+        var request = try request(for: Endpoint.screenshotList.path)
         request.httpMethod = "GET"
         return try await send(request, as: ScreenshotPage.self).items
     }
 
     /// 最长边不超过 512 的 JPEG。对方回的不是图片时按读不出来算
     public func screenshotThumbnail(id: String) async throws -> Data {
-        var request = try request(for: Router.screenshotThumbnailPath(id: id))
+        var request = try request(for: Endpoint.screenshotThumbnailPath(id: id))
         request.httpMethod = "GET"
         let (data, response) = try await session.data(for: request)
         let http = response as? HTTPURLResponse
@@ -95,7 +95,7 @@ public struct PeerClient: Sendable {
 
     /// 叫对方把这张截图发过来。文件按普通的文件消息送到，消息 ID 在应答里
     public func fetchScreenshot(id: String) async throws -> UUID {
-        var request = try request(for: Router.screenshotFetchPath(id: id))
+        var request = try request(for: Endpoint.screenshotFetchPath(id: id))
         request.httpMethod = "POST"
         request.httpBody = Data()
         return try await send(request, as: FetchResponse.self).id
@@ -105,7 +105,7 @@ public struct PeerClient: Sendable {
     public static func pair(host: String, port: Int, announcing config: LocalConfig) async throws -> PairResponse {
         var request = try Self.request(
             for: Peer(name: "", host: host, port: port, token: ""),
-            path: Router.pairPath,
+            path: Endpoint.pair.path,
             timeout: 75
         )
         request.setValue(Wire.contentType, forHTTPHeaderField: "Content-Type")

@@ -66,16 +66,14 @@ public struct HTTPResponse: Sendable {
         )
     }
 
-    public static func error(_ error: ProtocolError) -> HTTPResponse {
+    public static func error(_ error: any HTTPRejection) -> HTTPResponse {
         .json(ErrorResponse(error: error.code, message: error.message), status: error.status)
     }
 }
 
-public protocol Receiving: Sendable {
-    /// 除了验令牌，还要认对端（SPEC §3.1）：说不出自己是谁的，不告诉它这台设备在听
-    func info(from remote: RemoteHost) async throws -> InfoResponse
-    func authorize(_ token: String) async -> Bool
-    func pair(_ request: PairRequest, from remote: RemoteHost) async throws -> PairResponse
-    func receiveText(_ payload: TextPayload, from remote: RemoteHost) async throws -> Receipt
-    func receiveFile(_ meta: FileMeta, at temporaryURL: URL, from remote: RemoteHost) async throws -> Receipt
+/// 处理器抛出的、要按状态码回给对方的拒绝（SPEC §3.5）。连接层只认这一个，错误码由业务定义 */
+public protocol HTTPRejection: Error, Sendable {
+    var status: Int { get }
+    var code: String { get }
+    var message: String { get }
 }

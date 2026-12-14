@@ -1,5 +1,6 @@
 package dev.local.remotesync
 
+import dev.local.remotesync.data.Admission
 import dev.local.remotesync.data.AppPaths
 import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FileMeta
@@ -9,17 +10,18 @@ import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageArchive
 import dev.local.remotesync.data.MessageState
-import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.PeerStore
+import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.newId
+import dev.local.remotesync.data.network
 import dev.local.remotesync.net.PairApprover
 import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.ReceiveServer
 import dev.local.remotesync.net.Receiver
-import dev.local.remotesync.net.Router
+import dev.local.remotesync.net.Endpoint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +42,12 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 class TimeoutError(message: String = "等了太久条件还没满足") : IOException(message)
+
+/** 一律不放行的网。单测用它才走得到 403 那条路 */
+val nobody: Admission = object : Admission {
+    override fun admits(address: String) = false
+    override val rejection = ProtocolError.ForbiddenNetwork("测试：一律不放行")
+}
 
 /** 与 SQLite 版语义一致：同一个 id 只留一条 */
 open class MemoryArchive : MessageArchive {
@@ -113,12 +121,11 @@ class Harness(deviceName: String = "接收方", messages: MemoryArchive = Memory
         discardLimit: Long = 16L shl 20,
         connectionIdle: Duration = 30.seconds,
         port: Int = 0,
-        mode: ConnectionMode = ConnectionMode.Tailscale,
-        admission: (String) -> Boolean = { NetPolicy.isAllowed(it, mode) },
+        admission: () -> Admission = { ConnectionMode.Tailscale.network },
     ): ReceiveServer {
         // 端口默认传 0 由系统分配，免得和真实实例抢默认端口
         config.config = config.config.copy(port = port)
-        val started = ReceiveServer(config, receiver, paths, maxFileBytes, idleTimeout, discardLimit, connectionIdle, { mode }, admission)
+        val started = ReceiveServer(config, receiver.routes, paths, maxFileBytes, idleTimeout, discardLimit, connectionIdle, admission)
         started.start()
         started.port?.let { config.config = config.config.copy(port = it) }
         server = started
@@ -226,7 +233,7 @@ class RawConnection(port: Int) : Closeable {
 fun uploadHead(token: String, byteCount: Int): String {
     val meta = FileMeta(newId(), "file", "传一半.bin", "application/octet-stream", byteCount.toLong(), 1)
     val lines = listOf(
-        "POST ${Router.filesPath} HTTP/1.1",
+        "POST ${Endpoint.FILES.path} HTTP/1.1",
         "Host: localhost",
         "Content-Length: $byteCount",
         "Authorization: Bearer $token",

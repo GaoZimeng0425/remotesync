@@ -19,12 +19,16 @@ import dev.local.remotesync.data.PeerStore
 import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.Receipt
 import dev.local.remotesync.data.Screenshot
+import dev.local.remotesync.data.ScreenshotIds
+import dev.local.remotesync.data.ScreenshotPage
 import dev.local.remotesync.data.ScreenshotSource
 import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.Time
 import dev.local.remotesync.data.Tokens
+import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
+import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
@@ -65,6 +69,50 @@ class Receiver(
     var sendScreenshot: (suspend (Screenshot, String) -> String)? = null
 
     private val pairing = Mutex()
+
+    /** 这台设备提供的端点（SPEC §3.2）。服务器收请求体和分派都看它 */
+    val routes: RouteTable = RouteTable.build({ authorize(it) }) {
+        route(Endpoint.INFO) { _, remote -> Response.json(Wire.encode(info(remote.senderToken, remote.address))) }
+        route(Endpoint.PAIR) { request, remote ->
+            Response.json(Wire.encode(pair(decodeBody<PairRequest>(request), remote.address)))
+        }
+        route(Endpoint.MESSAGES) { request, remote ->
+            Response.json(Wire.encode(receiveText(decodeBody<TextPayload>(request), remote.senderToken, remote.address)))
+        }
+        route(Endpoint.FILES) { request, remote ->
+            val temporary = request.upload ?: throw ProtocolError.BadRequest("缺少文件内容")
+            val meta = FileMeta.fromHeader(request.headers["x-remotesync-meta"] ?: "")
+            Response.json(Wire.encode(receiveFile(meta, temporary, remote.senderToken, remote.address)))
+        }
+        route(Endpoint.SCREENSHOTS) { _, remote ->
+            Response.json(Wire.encode(ScreenshotPage(recentScreenshots(remote.senderToken, remote.address))))
+        }
+        route(Endpoint.SCREENSHOT_THUMBNAIL) { request, remote ->
+            val bytes = screenshotThumbnail(screenshotId(request), remote.senderToken, remote.address) ?: throw ProtocolError.NotFound
+            Response(200, mapOf("content-type" to "image/jpeg", "content-length" to bytes.size.toString()), bytes)
+        }
+        route(Endpoint.SCREENSHOT_FETCH) { request, remote ->
+            Response.json(Wire.encode(fetchScreenshot(screenshotId(request), remote.senderToken, remote.address)))
+        }
+    }.build()
+
+    /** 截图端点路径中间那一段。形状不对在这里挡掉，能走到这里说明令牌已经验过 */
+    private fun screenshotId(request: Request): String {
+        val id = request.pathParameters.getValue("id")
+        if (!ScreenshotIds.isValid(id)) throw ProtocolError.NotFound
+        return id
+    }
+
+    /** 小请求体的解码（SPEC §3.4）：缺了回 400，超过上限回 413，解不出来回 400 */
+    private inline fun <reified T> decodeBody(request: Request): T {
+        val body = request.body ?: throw ProtocolError.BadRequest("缺少请求内容")
+        if (body.size > Endpoint.TEXT_LIMIT) throw ProtocolError.TooLarge
+        return try {
+            Wire.decode(body)
+        } catch (broken: SerializationException) {
+            throw ProtocolError.BadRequest("内容无法解析")
+        }
+    }
 
     /** 回本机信息。/v1/info 也要认对端（SPEC §3.1） */
     fun info(fromToken: String?, remoteAddress: String): InfoResponse {

@@ -25,8 +25,8 @@ public final class HTTPServer: Sendable {
         public var port: Int
         public var incomingDirectory: URL
         public var bearer: BearerToken
-        /// 此刻的连接方式，准入按它判。换成读快照的闭包，改了设置立刻生效
-        public var mode: @Sendable () -> ConnectionMode
+        /// 此刻的网，准入按它判。换成读快照的闭包，改了设置立刻生效
+        public var admission: @Sendable () -> any Admission
         public var maxTextBytes: Int
         public var maxFileBytes: Int64
         /// 一个请求进行中，这么久没收到任何字节就断开连接
@@ -38,8 +38,8 @@ public final class HTTPServer: Sendable {
             port: Int = LocalConfig.defaultPort,
             incomingDirectory: URL,
             bearer: BearerToken,
-            mode: @escaping @Sendable () -> ConnectionMode = { .tailscale },
-            maxTextBytes: Int = Router.textLimit,
+            admission: @escaping @Sendable () -> any Admission = { ConnectionMode.tailscale.network },
+            maxTextBytes: Int = Endpoint.textLimit,
             maxFileBytes: Int64 = 100 << 30,
             idleTimeout: TimeAmount = .seconds(60),
             discardLimit: Int64 = 16 << 20
@@ -47,7 +47,7 @@ public final class HTTPServer: Sendable {
             self.port = port
             self.incomingDirectory = incomingDirectory
             self.bearer = bearer
-            self.mode = mode
+            self.admission = admission
             self.maxTextBytes = maxTextBytes
             self.maxFileBytes = maxFileBytes
             self.idleTimeout = idleTimeout
@@ -55,12 +55,12 @@ public final class HTTPServer: Sendable {
         }
     }
 
-    private let receiver: any Receiving
+    private let routes: RouteTable
     private let options: Options
     private let channel: Mutex<Channel?>
 
-    public init(receiver: any Receiving, options: Options) {
-        self.receiver = receiver
+    public init(routes: RouteTable, options: Options) {
+        self.routes = routes
         self.options = options
         channel = Mutex(nil)
     }
@@ -75,9 +75,9 @@ public final class HTTPServer: Sendable {
         try FileManager.default.createDirectory(at: options.incomingDirectory, withIntermediateDirectories: true)
         let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
-            .childChannelInitializer { [receiver, options] channel in
+            .childChannelInitializer { [routes, options] channel in
                 channel.pipeline.configureHTTPServerPipeline(withPipeliningAssistance: true).flatMapThrowing { _ -> Void in
-                    _ = try channel.pipeline.syncOperations.addHandler(ConnectionHandler(receiver: receiver, options: options))
+                    _ = try channel.pipeline.syncOperations.addHandler(ConnectionHandler(routes: routes, options: options))
                 }
             }
         func bind(_ host: String) async throws -> Channel {
@@ -164,7 +164,7 @@ private final class IdleWatchdog: Sendable {
 private final class ConnectionHandler: ChannelInboundHandler {
     typealias InboundIn = HTTPServerRequestPart
 
-    private let receiver: any Receiving
+    private let routes: RouteTable
     private let options: HTTPServer.Options
     private let idle = IdleWatchdog()
     private var head: HTTPRequestHead?
@@ -177,8 +177,8 @@ private final class ConnectionHandler: ChannelInboundHandler {
     private var finished = false
     private var rejected = false
 
-    init(receiver: any Receiving, options: HTTPServer.Options) {
-        self.receiver = receiver
+    init(routes: RouteTable, options: HTTPServer.Options) {
+        self.routes = routes
         self.options = options
     }
 
@@ -238,12 +238,13 @@ private final class ConnectionHandler: ChannelInboundHandler {
         incoming = nil
         incomingURL = nil
         // 来源不在准入网段：不读请求体，回 403 就关连接
-        let mode = options.mode()
-        guard let host = Self.remoteHost(channel.remoteAddress), NetPolicy.isAllowed(host: host, mode: mode) else {
-            reject(on: channel, error: .forbiddenNetwork(mode))
+        let network = options.admission()
+        guard let host = Self.remoteHost(channel.remoteAddress), network.admits(host) else {
+            reject(on: channel, error: network.rejection)
             return
         }
-        if newHead.method == .POST, Self.path(of: newHead.uri) == Router.filesPath {
+        // 上传在请求头阶段验令牌：不过就回 401，请求体照收但丢弃，一个字节都不落盘
+        if let route = routes.match(method: newHead.method.rawValue, path: Self.path(of: newHead.uri)), route.body == .upload {
             let token = HTTPRequest.bearerToken(in: Self.headers(newHead.headers))
             if options.bearer.accepts(token) {
                 beginUpload()
@@ -302,17 +303,16 @@ private final class ConnectionHandler: ChannelInboundHandler {
         } else {
             request.body = body
         }
-            let receiver = receiver
+            let routes = routes
             let options = options
             let failure = failure
             let version = head.version
-            let mode = options.mode
             Task {
                 let response: HTTPResponse
                 if let failure {
                     response = .error(failure)
                 } else {
-                    response = await Router.handle(request, receiver: receiver, textLimit: options.maxTextBytes, mode: mode)
+                    response = await routes.handle(request, admission: options.admission())
                 }
             // 接收方正常收尾会自己把文件挪走；没挪走的（被拒、出错）在这里清掉
             if let temporaryURL { try? FileManager.default.removeItem(at: temporaryURL) }

@@ -1,18 +1,27 @@
 import Foundation
 
 public enum NetPolicy {
-    /// 两档互斥（SPEC §3.1）：都放行回环，Tailscale 档只放 Tailscale 网段，飞连档只放 IPv4 私网
-    public static func isAllowed(host: String, mode: ConnectionMode) -> Bool {
+    /// 回环两种网都放行，其余的看那种网自己的网段（SPEC §3.1）。IPv4-mapped IPv6 按 IPv4 判
+    static func isAllowed(_ host: String, trusted: (Address) -> Bool) -> Bool {
         guard let address = parse(host) else { return false }
         switch address {
-        case .v4(let bytes):
-            return isLoopbackV4(bytes) || (mode == .tailscale ? isTailscaleV4(bytes) : isPrivateV4(bytes))
+        case .v4:
+            return isLoopback(address) || trusted(address)
         case .v6(let bytes):
             if let mapped = IPv4.mapped(from: bytes) {
-                return isLoopbackV4(mapped) || (mode == .tailscale ? isTailscaleV4(mapped) : isPrivateV4(mapped))
+                return isLoopback(.v4(mapped)) || trusted(.v4(mapped))
             }
-            return isLoopbackV6(bytes) || (mode == .tailscale && isTailscaleV6(bytes))
+            return isLoopback(address) || trusted(address)
         }
+    }
+
+    /// 一张地址在不在某种网的网段里，回环不算。IPv4-mapped IPv6 按 IPv4 判
+    static func lies(_ raw: String, within trusted: (Address) -> Bool) -> Bool {
+        guard let address = parse(raw) else { return false }
+        if case .v6(let bytes) = address, let mapped = IPv4.mapped(from: bytes) {
+            return trusted(.v4(mapped))
+        }
+        return trusted(address)
     }
 
     /// 地址的规范写法，用来比较「是不是同一台设备」：
@@ -82,30 +91,33 @@ public enum NetPolicy {
         return nil
     }
 
+    private static func isLoopback(_ address: Address) -> Bool {
+        switch address {
+        case .v4(let bytes): isLoopbackV4(bytes)
+        case .v6(let bytes): isLoopbackV6(bytes)
+        }
+    }
+
     private static func isLoopbackV4(_ v4: [UInt8]) -> Bool { v4[0] == 127 }
 
     private static func isLoopbackV6(_ v6: [UInt8]) -> Bool { v6[0 ... 14].allSatisfy { $0 == 0 } && v6[15] == 1 }
 
     /// 100.64.0.0/10
-    private static func isTailscaleV4(_ v4: [UInt8]) -> Bool { v4[0] == 100 && (64 ... 127).contains(v4[1]) }
+    static func isTailscaleV4(_ v4: [UInt8]) -> Bool { v4[0] == 100 && (64 ... 127).contains(v4[1]) }
 
     /// fd7a:115c:a1e0::/48
-    private static func isTailscaleV6(_ v6: [UInt8]) -> Bool {
+    static func isTailscaleV6(_ v6: [UInt8]) -> Bool {
         Array(v6[0 ... 5]) == [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]
     }
 
     /// 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16。飞连分给设备的虚拟地址取在公司自己选的私网网段里
-    private static func isPrivateV4(_ v4: [UInt8]) -> Bool {
+    static func isPrivateV4(_ v4: [UInt8]) -> Bool {
         v4[0] == 10 || (v4[0] == 172 && (16 ... 31).contains(v4[1])) || (v4[0] == 192 && v4[1] == 168)
     }
 
     /// 一张地址是不是私网 IPv4；IPv4-mapped IPv6 按 IPv4 判，纯 IPv6 永远不是
     public static func isPrivateIPv4(_ raw: String) -> Bool {
-        switch parse(raw) {
-        case .v4(let bytes): isPrivateV4(bytes)
-        case .v6(let bytes): IPv4.mapped(from: bytes).map(isPrivateV4) ?? false
-        case nil: false
-        }
+        FeilianNetwork().contains(raw)
     }
 
     /// 对端记的地址属于哪个渠道（SPEC §5.5「渠道图标」）。先看 host，再按顺序看它知道的每一个地址
@@ -117,20 +129,12 @@ public enum NetPolicy {
         return nil
     }
 
-    /// 名字以 `.ts.net` 结尾、或者地址在 Tailscale 网段里，是 tailscale；私网 IPv4 是 feilian；都不是是 nil
+    /// 名字以 `.ts.net` 结尾、或者在 Tailscale 网段里是 tailscale，在私网 IPv4 里是 feilian，都不是是 nil
     private static func channel(of raw: String) -> PeerChannel? {
         let name = raw.lowercased()
         if name.hasSuffix(".ts.net") || name.hasSuffix(".ts.net.") { return .tailscale }
-        switch parse(raw) {
-        case .v4(let bytes):
-            if isTailscaleV4(bytes) { return .tailscale }
-            if isPrivateV4(bytes) { return .feilian }
-        case .v6(let bytes):
-            if isTailscaleV6(bytes) { return .tailscale }
-            if let v4 = IPv4.mapped(from: bytes), isPrivateV4(v4) { return .feilian }
-        case nil:
-            break
-        }
+        if TailscaleNetwork().contains(raw) { return .tailscale }
+        if FeilianNetwork().contains(raw) { return .feilian }
         return nil
     }
 }

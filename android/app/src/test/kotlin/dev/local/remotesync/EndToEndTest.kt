@@ -17,7 +17,7 @@ import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.net.PeerClient
-import dev.local.remotesync.net.Router
+import dev.local.remotesync.net.Endpoint
 import dev.local.remotesync.net.Sender
 import dev.local.remotesync.net.SenderError
 import kotlinx.coroutines.CoroutineScope
@@ -520,9 +520,9 @@ class EndToEndTest {
             // /v1/info 也要认对端：这台 Mac 配过对，来源是回环
             host.registerPeer("127.0.0.1")
 
-            assertEquals(401, http("GET", "$base${Router.infoPath}").status)
-            assertEquals("unauthorized", Wire.decode<ErrorResponse>(http("GET", "$base${Router.infoPath}").body).error)
-            val ok = http("GET", "$base${Router.infoPath}", mapOf("Authorization" to "Bearer $token"))
+            assertEquals(401, http("GET", "$base${Endpoint.INFO.path}").status)
+            assertEquals("unauthorized", Wire.decode<ErrorResponse>(http("GET", "$base${Endpoint.INFO.path}").body).error)
+            val ok = http("GET", "$base${Endpoint.INFO.path}", mapOf("Authorization" to "Bearer $token"))
             assertEquals(200, ok.status)
             assertEquals(Wire.contentType, ok.headers["content-type"])
             assertEquals(InfoResponse(deviceName = "甲", port = a.port!!), Wire.decode<InfoResponse>(ok.body))
@@ -530,7 +530,7 @@ class EndToEndTest {
             // 配对不带令牌也能到业务层：没有确认框时回 409
             host.receiver.pairApprover = null
             val pending = http(
-                "POST", "$base${Router.pairPath}", mapOf("Content-Type" to Wire.contentType),
+                "POST", "$base${Endpoint.PAIR.path}", mapOf("Content-Type" to Wire.contentType),
                 Wire.encode(PairRequest("乙", 1, Tokens.generate())),
             )
             assertEquals(409, pending.status)
@@ -542,11 +542,11 @@ class EndToEndTest {
 
             // 文字体超限：照收完再回 413
             val big = http(
-                "POST", "$base${Router.messagesPath}", mapOf("Authorization" to "Bearer $token"),
-                ByteArray(Router.textLimit + 1) { 0x20 },
+                "POST", "$base${Endpoint.MESSAGES.path}", mapOf("Authorization" to "Bearer $token"),
+                ByteArray(Endpoint.TEXT_LIMIT + 1) { 0x20 },
             )
             assertEquals(413, big.status)
-            assertEquals(200, http("GET", "$base${Router.infoPath}", mapOf("Authorization" to "Bearer $token")).status)
+            assertEquals(200, http("GET", "$base${Endpoint.INFO.path}", mapOf("Authorization" to "Bearer $token")).status)
             assertTrue(host.incomingFiles().isEmpty())
         } finally {
             host.stop()

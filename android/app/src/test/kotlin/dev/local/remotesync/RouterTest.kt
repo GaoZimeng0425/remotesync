@@ -18,10 +18,11 @@ import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
+import dev.local.remotesync.data.network
 import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.Request
 import dev.local.remotesync.net.Response
-import dev.local.remotesync.net.Router
+import dev.local.remotesync.net.Endpoint
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -37,7 +38,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.time.Duration.Companion.milliseconds
 
-/** 直接拿构造好的请求打 Router，覆盖准入、鉴权和每条错误分支。与 Mac 端 RouterTests.swift 是同一组用例 */
+/** 直接拿构造好的请求打接收端的路由表，覆盖准入、鉴权和每条错误分支。与 Mac 端 RouterTests.swift 是同一组用例 */
 class RouterTest {
     private lateinit var h: Harness
 
@@ -71,7 +72,7 @@ class RouterTest {
     @Test
     fun rejectsConnectionsFromOutsideTailscale() = runBlocking {
         for (host in listOf("192.168.1.5", null)) {
-            val response = Router.handle(request("GET", Router.infoPath, token = h.config.config.token, host = host), h.receiver)
+            val response = h.receiver.routes.handle(request("GET", Endpoint.INFO.path, token = h.config.config.token, host = host))
             assertEquals(403, response.status)
             assertEquals("forbidden_network", error(response))
         }
@@ -81,17 +82,15 @@ class RouterTest {
     @Test
     fun admissionFollowsTheConnectionMode() = runBlocking {
         h.registerPeer("192.168.1.5")
-        val fromFeilian = Router.handle(
-            request("GET", Router.infoPath, token = h.config.config.token, host = "192.168.1.5"),
-            h.receiver,
-            mode = ConnectionMode.Feilian,
+        val fromFeilian = h.receiver.routes.handle(
+            request("GET", Endpoint.INFO.path, token = h.config.config.token, host = "192.168.1.5"),
+            admission = ConnectionMode.Feilian.network,
         )
         assertEquals(200, fromFeilian.status)
 
-        val fromTailscaleSegment = Router.handle(
-            request("GET", Router.infoPath, token = h.config.config.token, host = "100.64.1.1"),
-            h.receiver,
-            mode = ConnectionMode.Feilian,
+        val fromTailscaleSegment = h.receiver.routes.handle(
+            request("GET", Endpoint.INFO.path, token = h.config.config.token, host = "100.64.1.1"),
+            admission = ConnectionMode.Feilian.network,
         )
         assertEquals(403, fromTailscaleSegment.status)
         assertEquals("forbidden_network", error(fromTailscaleSegment))
@@ -102,7 +101,7 @@ class RouterTest {
     fun requiresBearerToken() = runBlocking {
         val variants = listOf(mapOf("authorization" to "Basic abc"), mapOf("authorization" to "Bearer"), emptyMap())
         for (headers in variants) {
-            val response = Router.handle(Request("GET", Router.infoPath, headers, remoteAddress = "100.64.1.1"), h.receiver)
+            val response = h.receiver.routes.handle(Request("GET", Endpoint.INFO.path, headers, remoteAddress = "100.64.1.1"))
             assertEquals(401, response.status)
             assertEquals("unauthorized", error(response))
         }
@@ -111,7 +110,7 @@ class RouterTest {
     @Test
     fun infoEchoesDeviceName() = runBlocking {
         h.registerPeer("100.64.1.1")
-        val response = Router.handle(request("GET", Router.infoPath, token = h.config.config.token), h.receiver)
+        val response = h.receiver.routes.handle(request("GET", Endpoint.INFO.path, token = h.config.config.token))
         assertEquals(200, response.status)
         assertEquals(InfoResponse(deviceName = "接收方", port = 57_290), Wire.decode<InfoResponse>(response.body))
         assertEquals(Wire.contentType, response.headers["content-type"])
@@ -122,7 +121,7 @@ class RouterTest {
         // 没有人能替用户点同意（例如界面不在前台）
         h.receiver.pairApprover = null
         val body = Wire.encode(PairRequest("发起方", 2, Tokens.generate()))
-        val response = Router.handle(request("POST", Router.pairPath, body = body), h.receiver)
+        val response = h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = body))
         assertEquals(409, response.status)
         assertEquals("not_in_foreground", error(response))
     }
@@ -136,7 +135,7 @@ class RouterTest {
             PairRequest("A", 2, "太短"),
         )
         for (pair in bad) {
-            val response = Router.handle(request("POST", Router.pairPath, body = Wire.encode(pair)), h.receiver)
+            val response = h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = Wire.encode(pair)))
             assertEquals(400, response.status)
         }
         assertTrue(h.peers.peers.value.isEmpty())
@@ -146,7 +145,7 @@ class RouterTest {
     fun declinedPairingIsNotRecorded() = runBlocking {
         h.receiver.pairApprover = ScriptedApprover(false)
         val body = Wire.encode(PairRequest("发起方", 2, Tokens.generate()))
-        val response = Router.handle(request("POST", Router.pairPath, body = body), h.receiver)
+        val response = h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = body))
         assertEquals(403, response.status)
         assertEquals("declined", error(response))
         assertTrue(h.peers.peers.value.isEmpty())
@@ -157,7 +156,7 @@ class RouterTest {
         val approver = RecordingApprover(true)
         h.receiver.pairApprover = approver
         val pairRequest = PairRequest("发起方", 2, Tokens.generate())
-        val response = Router.handle(request("POST", Router.pairPath, body = Wire.encode(pairRequest)), h.receiver)
+        val response = h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = Wire.encode(pairRequest)))
 
         assertEquals(200, response.status)
         assertEquals(PairResponse("接收方", 57_290, h.config.config.token), Wire.decode<PairResponse>(response.body))
@@ -177,7 +176,7 @@ class RouterTest {
         h.peers.upsert(Peer(newId(), "旧名字", "100.64.1.1", 2, "old-token-0123456789-abcdefghij"))
         h.receiver.pairApprover = ScriptedApprover(true)
         val token = Tokens.generate()
-        Router.handle(request("POST", Router.pairPath, body = Wire.encode(PairRequest("新名字", 3, token))), h.receiver)
+        h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = Wire.encode(PairRequest("新名字", 3, token))))
         assertEquals(1, h.peers.peers.value.size)
         assertEquals("新名字", h.peers.peers.value[0].name)
         assertEquals(token, h.peers.peers.value[0].token)
@@ -190,10 +189,9 @@ class RouterTest {
             Peer(newId(), "对端", "100.64.1.1", 2, Harness.PEER_TOKEN, addresses = listOf("100.64.1.1"), alias = "我的平板"),
         )
         val payload = TextPayload(newId(), "text", "换地址了", 1)
-        val response = Router.handle(
-            request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload), host = "192.168.58.204", from = Harness.PEER_TOKEN),
-            h.receiver,
-            mode = ConnectionMode.Feilian,
+        val response = h.receiver.routes.handle(
+            request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload), host = "192.168.58.204", from = Harness.PEER_TOKEN),
+            admission = ConnectionMode.Feilian.network,
         )
         assertEquals(200, response.status)
         assertEquals("换地址了", h.messages.received(payload.id)!!.text)
@@ -210,9 +208,8 @@ class RouterTest {
     fun aRemovedDevicesTokenIsNotAccepted() = runBlocking {
         val kept = h.registerPeer("100.64.1.1")
         val payload = TextPayload(newId(), "text", "我已经被移除了", 1)
-        val response = Router.handle(
-            request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload), host = "100.64.9.9", from = "removed-token-0123456789-abcde"),
-            h.receiver,
+        val response = h.receiver.routes.handle(
+            request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload), host = "100.64.9.9", from = "removed-token-0123456789-abcde"),
         )
         assertEquals(401, response.status)
         assertEquals("unauthorized", error(response))
@@ -226,9 +223,8 @@ class RouterTest {
         val first = h.peers.upsert(Peer(newId(), "甲", "100.64.1.1", 2, Harness.PEER_TOKEN, addresses = listOf("100.64.1.1")))
         val second = h.peers.upsert(Peer(newId(), "乙", "100.64.2.2", 2, "second-token-0123456789-abcdefg", addresses = listOf("100.64.2.2")))
         val payload = TextPayload(newId(), "text", "从乙的地址来", 1)
-        val response = Router.handle(
-            request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload), host = "100.64.2.2", from = Harness.PEER_TOKEN),
-            h.receiver,
+        val response = h.receiver.routes.handle(
+            request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload), host = "100.64.2.2", from = Harness.PEER_TOKEN),
         )
         assertEquals(200, response.status)
         assertEquals(first.id, h.messages.received(payload.id)!!.peerId)
@@ -241,16 +237,14 @@ class RouterTest {
     @Test
     fun infoRecognizesThePeerByTheFromHeader() = runBlocking {
         val peer = h.registerPeer("100.64.1.1")
-        val response = Router.handle(
-            request("GET", Router.infoPath, token = h.config.config.token, host = "100.64.8.8", from = Harness.PEER_TOKEN),
-            h.receiver,
+        val response = h.receiver.routes.handle(
+            request("GET", Endpoint.INFO.path, token = h.config.config.token, host = "100.64.8.8", from = Harness.PEER_TOKEN),
         )
         assertEquals(200, response.status)
         assertEquals("100.64.8.8", h.peers.peer(peer.id)!!.host)
 
-        val stranger = Router.handle(
-            request("GET", Router.infoPath, token = h.config.config.token, host = "100.64.9.9", from = "stranger-token-0123456789-abc"),
-            h.receiver,
+        val stranger = h.receiver.routes.handle(
+            request("GET", Endpoint.INFO.path, token = h.config.config.token, host = "100.64.9.9", from = "stranger-token-0123456789-abc"),
         )
         assertEquals(401, stranger.status)
         assertEquals("unauthorized", error(stranger))
@@ -260,9 +254,8 @@ class RouterTest {
     @Test
     fun swappedHeadersAreUnauthorized() = runBlocking {
         h.registerPeer("100.64.1.1")
-        val response = Router.handle(
-            request("GET", Router.infoPath, token = Harness.PEER_TOKEN, host = "100.64.1.1", from = h.config.config.token),
-            h.receiver,
+        val response = h.receiver.routes.handle(
+            request("GET", Endpoint.INFO.path, token = Harness.PEER_TOKEN, host = "100.64.1.1", from = h.config.config.token),
         )
         assertEquals(401, response.status)
         assertEquals("unauthorized", error(response))
@@ -275,9 +268,8 @@ class RouterTest {
 
         // 甲换了地址，带着原令牌来配对：确认框拿到甲的记录，来源是新地址
         val call = async {
-            Router.handle(
-                request("POST", Router.pairPath, body = Wire.encode(PairRequest("甲", 2, Harness.PEER_TOKEN)), host = "100.64.8.8"),
-                h.receiver,
+            h.receiver.routes.handle(
+                request("POST", Endpoint.PAIR.path, body = Wire.encode(PairRequest("甲", 2, Harness.PEER_TOKEN)), host = "100.64.8.8"),
             )
         }
         waitUntil { h.pairing.pending.value != null }
@@ -290,9 +282,8 @@ class RouterTest {
 
         // 陌生的令牌：known 是 null，确认框里只有名字和来源地址
         val stranger = async {
-            Router.handle(
-                request("POST", Router.pairPath, body = Wire.encode(PairRequest("陌生人", 2, Tokens.generate())), host = "100.64.9.9"),
-                h.receiver,
+            h.receiver.routes.handle(
+                request("POST", Endpoint.PAIR.path, body = Wire.encode(PairRequest("陌生人", 2, Tokens.generate())), host = "100.64.9.9"),
             )
         }
         waitUntil { h.pairing.pending.value != null }
@@ -305,7 +296,7 @@ class RouterTest {
     fun pairingTimesOut() = runBlocking {
         h.receiver.pairTimeout = 50.milliseconds
         val body = Wire.encode(PairRequest("发起方", 2, Tokens.generate()))
-        val response = Router.handle(request("POST", Router.pairPath, body = body), h.receiver)
+        val response = h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = body))
         assertEquals(504, response.status)
         assertEquals("pair_timeout", error(response))
         // 超时后确认框也要收掉
@@ -315,14 +306,14 @@ class RouterTest {
 
     @Test
     fun malformedBodyIsBadRequest() = runBlocking {
-        assertEquals(400, Router.handle(request("POST", Router.pairPath, body = "{".toByteArray()), h.receiver).status)
-        val second = Router.handle(request("POST", Router.messagesPath, token = h.config.config.token, body = "[]".toByteArray()), h.receiver)
+        assertEquals(400, h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = "{".toByteArray())).status)
+        val second = h.receiver.routes.handle(request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = "[]".toByteArray()))
         assertEquals(400, second.status)
     }
 
     @Test
     fun unknownEndpointIsNotFound() = runBlocking {
-        val response = Router.handle(request("DELETE", "/v1/everything", token = h.config.config.token), h.receiver)
+        val response = h.receiver.routes.handle(request("DELETE", "/v1/everything", token = h.config.config.token))
         assertEquals(404, response.status)
         assertEquals("not_found", error(response))
     }
@@ -331,9 +322,8 @@ class RouterTest {
     fun textMessageIsStoredAndReturnsReceipt() = runBlocking {
         h.registerPeer("100.64.1.1")
         val payload = TextPayload(newId(), "text", "hello", 1_733_300_000_000)
-        val response = Router.handle(
-            request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload)),
-            h.receiver,
+        val response = h.receiver.routes.handle(
+            request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload)),
         )
         assertEquals(200, response.status)
         val stored = h.messages.received(payload.id)!!
@@ -347,9 +337,8 @@ class RouterTest {
     fun textWithBrokenIdIsBadRequest() = runBlocking {
         h.registerPeer("100.64.1.1")
         for (payload in listOf(TextPayload("nope", "text", "x", 1), TextPayload(newId(), "file", "x", 1), TextPayload(newId(), "text", "", 1))) {
-            val response = Router.handle(
-                request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload)),
-                h.receiver,
+            val response = h.receiver.routes.handle(
+                request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload)),
             )
             assertEquals(400, response.status)
         }
@@ -360,9 +349,8 @@ class RouterTest {
     fun messageFromUnpairedDeviceIsRejected() = runBlocking {
         h.registerPeer("100.64.9.9")
         val payload = TextPayload(newId(), "text", "hello", 1)
-        val response = Router.handle(
-            request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload)),
-            h.receiver,
+        val response = h.receiver.routes.handle(
+            request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload)),
         )
         assertEquals(401, response.status)
         assertTrue(h.messages.all.isEmpty())
@@ -372,11 +360,10 @@ class RouterTest {
     fun removedPeerResendingAnOldMessageGetsNothing() = runBlocking {
         val peer = h.registerPeer("100.64.1.1")
         val payload = TextPayload(newId(), "text", "曾经发过", 1)
-        Router.handle(request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload)), h.receiver)
+        h.receiver.routes.handle(request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload)))
         h.peers.remove(peer.id)
-        val response = Router.handle(
-            request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload)),
-            h.receiver,
+        val response = h.receiver.routes.handle(
+            request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload)),
         )
         assertEquals(401, response.status)
         assertEquals("unauthorized", error(response))
@@ -387,8 +374,8 @@ class RouterTest {
         h.registerPeer("100.64.1.1")
         val payload = TextPayload(newId(), "text", "只此一份", 1)
         val body = Wire.encode(payload)
-        val first = Router.handle(request("POST", Router.messagesPath, token = h.config.config.token, body = body), h.receiver)
-        val second = Router.handle(request("POST", Router.messagesPath, token = h.config.config.token, body = body), h.receiver)
+        val first = h.receiver.routes.handle(request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = body))
+        val second = h.receiver.routes.handle(request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = body))
         assertTrue(first.body.contentEquals(second.body))
         assertEquals(1, h.messages.all.size)
     }
@@ -400,9 +387,8 @@ class RouterTest {
         h.messages.append(
             Message(payload.id, peer.id, MessageDirection.SENT, MessageKind.TEXT, text = "本机发过的", createdAt = 1)
         )
-        val response = Router.handle(
-            request("POST", Router.messagesPath, token = h.config.config.token, body = Wire.encode(payload)),
-            h.receiver,
+        val response = h.receiver.routes.handle(
+            request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload)),
         )
         assertEquals(200, response.status)
         assertEquals(listOf(MessageDirection.SENT, MessageDirection.RECEIVED), h.messages.all.map { it.direction })
@@ -415,13 +401,12 @@ class RouterTest {
         val meta = FileMeta(id, "file", "../坏 名字/照片.jpg", "image/jpeg", 5, 5)
         val temporary = File(h.paths.incomingDirectory, "upload.part")
         temporary.writeText("hello")
-        val response = Router.handle(
+        val response = h.receiver.routes.handle(
             Request(
-                "POST", Router.filesPath,
+                "POST", Endpoint.FILES.path,
                 mapOf("authorization" to "Bearer ${h.config.config.token}", "x-remotesync-meta" to meta.headerValue),
                 upload = temporary, remoteAddress = "100.64.1.1",
             ),
-            h.receiver,
         )
         assertEquals(200, response.status)
         val stored = h.messages.received(id)!!
@@ -442,13 +427,12 @@ class RouterTest {
         val meta = FileMeta(id, "file", "照片.jpg", "image/jpeg", 5, 5, modifiedAt = 1577934245000)
         val temporary = File(h.paths.incomingDirectory, "upload.part")
         temporary.writeText("hello")
-        val response = Router.handle(
+        val response = h.receiver.routes.handle(
             Request(
-                "POST", Router.filesPath,
+                "POST", Endpoint.FILES.path,
                 mapOf("authorization" to "Bearer ${h.config.config.token}", "x-remotesync-meta" to meta.headerValue),
                 upload = temporary, remoteAddress = "100.64.1.1",
             ),
-            h.receiver,
         )
         assertEquals(200, response.status)
         val stored = h.messages.received(id)!!
@@ -462,13 +446,12 @@ class RouterTest {
         val meta = FileMeta(id, "file", "照片.jpg", "image/jpeg", 5, 5)
         val temporary = File(h.paths.incomingDirectory, "upload.part")
         temporary.writeText("hello")
-        val response = Router.handle(
+        val response = h.receiver.routes.handle(
             Request(
-                "POST", Router.filesPath,
+                "POST", Endpoint.FILES.path,
                 mapOf("authorization" to "Bearer ${h.config.config.token}", "x-remotesync-meta" to meta.headerValue),
                 upload = temporary, remoteAddress = "100.64.1.1",
             ),
-            h.receiver,
         )
         assertEquals(200, response.status)
         val stored = h.messages.received(id)!!
@@ -479,7 +462,7 @@ class RouterTest {
     @Test
     fun fileWithoutBodyIsRejected() = runBlocking {
         h.registerPeer("100.64.1.1")
-        val response = Router.handle(request("POST", Router.filesPath, token = h.config.config.token), h.receiver)
+        val response = h.receiver.routes.handle(request("POST", Endpoint.FILES.path, token = h.config.config.token))
         assertEquals(400, response.status)
     }
 }

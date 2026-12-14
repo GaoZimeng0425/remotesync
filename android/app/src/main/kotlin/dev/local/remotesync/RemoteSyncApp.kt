@@ -11,6 +11,7 @@ import dev.local.remotesync.data.SettingsStore
 import dev.local.remotesync.data.displayName
 import dev.local.remotesync.data.SqliteMessageStore
 import dev.local.remotesync.data.newId
+import dev.local.remotesync.data.network
 import dev.local.remotesync.media.MediaStoreScreenshots
 import dev.local.remotesync.media.PhotoPermission
 import dev.local.remotesync.net.Announcer
@@ -53,7 +54,7 @@ class Graph(context: Context) {
     private val foregroundActivities = AtomicInteger()
     val pairing = PairingCoordinator { foregroundActivities.get() > 0 }
     val receiver = Receiver(settings, peers, messages, paths).apply { pairApprover = pairing }
-    val server = ReceiveServer(settings, receiver, paths, mode = { settings.connectionMode.value })
+    val server = ReceiveServer(settings, receiver.routes, paths, admission = { settings.connectionMode.value.network })
     val sender = Sender(
         peers,
         messages,
