@@ -3,6 +3,7 @@ package dev.local.remotesync
 import android.app.Application
 import android.content.Context
 import dev.local.remotesync.data.AppPaths
+import dev.local.remotesync.data.LinkAddresses
 import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageArchive
 import dev.local.remotesync.data.PeerStore
@@ -11,6 +12,7 @@ import dev.local.remotesync.data.SettingsStore
 import dev.local.remotesync.data.displayName
 import dev.local.remotesync.data.SqliteMessageStore
 import dev.local.remotesync.data.newId
+import dev.local.remotesync.data.link
 import dev.local.remotesync.data.network
 import dev.local.remotesync.media.MediaStoreScreenshots
 import dev.local.remotesync.media.PhotoPermission
@@ -66,7 +68,7 @@ class Graph(context: Context) {
         paths,
         scope,
         ownToken = { settings.config.token },
-        connectionMode = { settings.connectionMode.value },
+        link = { settings.connectionMode.value.link { LinkAddresses.read(app) } },
         context = app,
     )
     val announcer = Announcer(peers, ownToken = { settings.config.token })

@@ -2,11 +2,12 @@ package dev.local.remotesync.net
 
 import android.content.Context
 import dev.local.remotesync.data.AppPaths
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FileName
 import dev.local.remotesync.data.FailureText
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.LinkAddresses
+import dev.local.remotesync.data.NetworkLink
+import dev.local.remotesync.data.link
 import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageArchive
 import dev.local.remotesync.data.MessageDirection
@@ -54,15 +55,10 @@ class Sender(
     private val scope: CoroutineScope,
     /** 自己的令牌：发出去的每个请求都带 X-RemoteSync-From，对端靠它认出这台设备（SPEC §3.1） */
     private val ownToken: () -> String = { "" },
-    /** 本机此刻的连接方式。失败原因按它说（SPEC §5.1）；单测里换成定死的 */
-    private val connectionMode: () -> ConnectionMode = { ConnectionMode.Tailscale },
     /** 生产里是 Graph 的 app，读网卡和默认网络要用；单测里省略 */
     private val context: Context? = null,
-    /** 本机在当前方式下连没连上。发送失败时靠它分清是本机没连上还是对方的事；单测里换成定死的 */
-    private val connected: () -> Boolean? = {
-        val links = LinkAddresses.read(context)
-        if (connectionMode() == ConnectionMode.Tailscale) links.tailscale.isNotEmpty() else links.hasPrivate
-    },
+    /** 本机此刻的链路。发送失败时问它是谁没连上（SPEC §5.1）。哪种网由装配处挑，这里不挑；单测里换成定死的 */
+    private val link: () -> NetworkLink,
 ) {
     private val _progress = MutableStateFlow<Map<String, TransferSample>>(emptyMap())
     val progress: StateFlow<Map<String, TransferSample>> = _progress.asStateFlow()
@@ -210,7 +206,7 @@ class Sender(
             // 记录随取消发送删掉以后，迟到的失败不落地，重投也不会有
             if (messages.find(message.id, MessageDirection.SENT) == null) return
             messages.update(
-                message.copy(state = MessageState.FAILED, error = FailureText.describe(broken, peer.host, connected(), connectionMode()))
+                message.copy(state = MessageState.FAILED, error = FailureText.describe(broken, peer.host, link()))
             )
         } finally {
             _progress.update { it - message.id }

@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import dev.local.remotesync.Graph
 import dev.local.remotesync.data.AddressInput
 import dev.local.remotesync.data.ConnectionMode
+import dev.local.remotesync.data.link
 import dev.local.remotesync.data.FailureText
 import dev.local.remotesync.data.LinkAddresses
 import dev.local.remotesync.data.LocalConfig
@@ -146,7 +147,7 @@ class AppViewModel(
                 pairedCount.value++
             } catch (broken: Exception) {
                 pairingError.value =
-                    if (broken is SendFailure) FailureText.describe(broken, host = host, mode = graph.settings.connectionMode.value)
+                    if (broken is SendFailure) FailureText.describe(broken, host = host, link = graph.settings.connectionMode.value.link { links() })
                     else "无法发起配对：$broken"
             } finally {
                 isPairing.value = false

@@ -13,6 +13,8 @@ import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.ErrorResponse
 import dev.local.remotesync.data.Receipt
 import dev.local.remotesync.data.TextPayload
+import dev.local.remotesync.data.NetworkLink
+import dev.local.remotesync.data.TailscaleLink
 import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
@@ -48,10 +50,11 @@ class EndToEndTest {
     }
 
     /** 这台机器连没连上各处不一样，用例里定死，说法才不随机器变 */
-    private fun senderOf(h: Harness, connected: () -> Boolean? = { true }) = Sender(
+    /** 本机链路默认是连着的 Tailscale；要换就传 [link] */
+    private fun senderOf(h: Harness, link: () -> NetworkLink = { TailscaleLink { true } }) = Sender(
         h.peers, h.messages, h.paths, scope,
         ownToken = { h.config.config.token },
-        connected = connected,
+        link = link,
     )
 
     /** 本机没连上时失败原因要说本机，免得人跑去折腾对方 */
@@ -67,7 +70,7 @@ class EndToEndTest {
             pairing.await()
             val peerB = host.peers.peers.value.first()
 
-            senderOf(host) { false }.sendText("回信", peerB.id)
+            senderOf(host) { TailscaleLink { false } }.sendText("回信", peerB.id)
             val reply = host.messages.all.first { it.direction == MessageDirection.SENT }
             waitUntil { settled(host.messages, reply.id) }
             assertEquals("这台设备没有连上 Tailscale。请先打开 Tailscale 再重试", host.messages.sent(reply.id)!!.error)

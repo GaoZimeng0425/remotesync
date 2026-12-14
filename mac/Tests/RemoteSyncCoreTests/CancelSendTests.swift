@@ -99,7 +99,7 @@ private final class SilentPeer: @unchecked Sendable {
             receiver: receiver,
             server: server,
             senderRoot: senderRoot,
-            sender: Sender(peers: peers, messages: messages, tailscale: { nil }),
+            sender: Sender(peers: peers, messages: messages, link: { TailscaleLink(read: { nil }) }),
             peers: peers,
             messages: messages,
             peer: peer

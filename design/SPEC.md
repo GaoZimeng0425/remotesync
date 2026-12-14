@@ -151,6 +151,8 @@ android/（Gradle）
 
 **边界。** 连接层只认请求、来源、准入、拒绝和协议自己的词汇，搬进别的项目不用改。两端的守卫测试守着这条（Mac `ArchitectureTests`，Android `ArchitectureTest`）。连接层的文件是 `HTTP`、`HTTPServer`、`RouteTable`、`Endpoint`、`Admission`、`NetPolicy`、`Tokens`（Android 在 `net/` 和 `data/` 下，多一个 `ReceiveServer`），它们里面出现的名字，要么是这七个文件自己声明的，要么只许是线上的 JSON 配置（`Wire`）、错误信封（`ErrorResponse`）、错误码（`ProtocolError`，Android 多一个它实现的 `Rejection`）和挑网的登记 `ConnectionMode`。监听的端口、上传写到哪个目录、此刻用哪种网，都从构造参数传进来，连接层的文件里不出现连接方式。连接方式本身只许出现在它的定义、`ConnectionMode.network`、存它的地方和选它的界面里；其余还在按它分叉的文件列在守卫测试的欠账名单里，清掉一处删一行，名单空了就是全部收进了网络的类型。
 
+**链路。** 发不出去时能确切知道的原因（§5.1），两端都只问一个接口 `NetworkLink`（Mac 在 `RemoteSyncCore/NetworkLink.swift`，Android 在 `data/NetworkLink.kt`，同名同义）。每种网各有一个实现：`TailscaleLink` 知道本机的 `tailscale status` 能说的事（只有 Mac 读得到），或者本机有没有 Tailscale 网段的地址（Android）；`FeilianLink` 只知道本机网卡上有没有私网地址。连接方式选中的那一种由 `ConnectionMode.link` 给出。链路说不准时返回空，调用方照旧说连不上和超时，不猜。发送端、取截图、配对都不按连接方式分叉；Mac 的诊断（§5.5）前两步也问它。
+
 ### 4.1 数据模型
 
 ```

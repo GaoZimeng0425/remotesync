@@ -111,7 +111,7 @@ import Testing
         let peer = Peer(name: "甲", host: "127.0.0.1", port: port, token: rejected ? "wrong-token-0123456789-abcdefghi" : receiver.config.config.token)
         try peers.upsert(peer)
         try receiver.peers.upsert(Peer(name: "乙", host: "127.0.0.1", port: 1, token: Tokens.generate()))
-        return Env(receiver: receiver, server: server, peers: peers, messages: messages, sender: Sender(peers: peers, messages: messages, tailscale: { nil }), peer: peer)
+        return Env(receiver: receiver, server: server, peers: peers, messages: messages, sender: Sender(peers: peers, messages: messages, link: { TailscaleLink(read: { nil }) }), peer: peer)
     }
 
     @Test func aDeliveredMessageIsReportedOnce() async throws {

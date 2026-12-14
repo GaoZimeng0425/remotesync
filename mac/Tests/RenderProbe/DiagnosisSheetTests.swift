@@ -69,10 +69,8 @@ import Testing
         return (model, peer)
     }
 
-    private func probes(tailscale: @escaping @Sendable () async throws -> TailscaleStatus = { try TailscaleStatus.parse(Data("{\"Self\": {\"ID\": \"s\", \"HostName\": \"mac\"}}".utf8)) },
-                        connect: @escaping @Sendable (Peer, TimeInterval) async throws -> Diagnoser.Reply = { _, _ in throw URLError(.cannotConnectToHost) }) -> Diagnoser.Probes {
+    private func probes(connect: @escaping @Sendable (Peer, TimeInterval) async throws -> Diagnoser.Reply = { _, _ in throw URLError(.cannotConnectToHost) }) -> Diagnoser.Probes {
         Diagnoser.Probes(
-            tailscale: tailscale,
             lookup: { _ in [] },
             connect: connect
         )
@@ -80,7 +78,8 @@ import Testing
 
     @Test func diagnosingFillsInFourStepsAndAVerdict() async throws {
         let (model, peer) = try makeModel()
-        model.diagnosisProbes = probes(tailscale: { try Self.status(backend: "Stopped") })
+        model.readTailscale = { try Self.status(backend: "Stopped") }
+        model.diagnosisProbes = probes()
         model.peerPendingDiagnosis = peer
 
         await model.diagnose(peer)
@@ -97,6 +96,7 @@ import Testing
         await model.diagnose(peer)
         #expect(model.diagnosis != nil)
         let gate = Gate()
+        model.readTailscale = { try Self.status() }
         model.diagnosisProbes = probes(connect: { _, _ in
             await gate.wait()
             throw URLError(.cannotConnectToHost)
@@ -118,6 +118,7 @@ import Testing
         let (model, peer) = try makeModel()
         let other = try model.peers.upsert(Peer(name: "手机", host: "100.64.1.9", port: 57_290, token: Tokens.generate()))
         let gate = Gate()
+        model.readTailscale = { try Self.status() }
         model.diagnosisProbes = probes(connect: { _, _ in
             await gate.wait()
             throw URLError(.cannotConnectToHost)
@@ -238,7 +239,8 @@ import Testing
     /// 整页的样子留一张图给人看。上面按钮用的是强调色，跟这台机器的系统设置走，所以颜色只在上面的四步上数
     @Test func theWholeSheetRenders() async throws {
         let (model, peer) = try makeModel()
-        model.diagnosisProbes = probes(tailscale: { try Self.status() })
+        model.readTailscale = { try Self.status() }
+        model.diagnosisProbes = probes()
         model.peerPendingDiagnosis = peer
         await model.diagnose(peer)
 

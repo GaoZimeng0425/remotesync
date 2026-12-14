@@ -19,7 +19,7 @@ struct DiagnosisSheet: View {
 
             Divider()
 
-            DiagnosisSteps(diagnosis: model.diagnosis, checking: model.isDiagnosing, mode: model.connectionMode)
+            DiagnosisSteps(diagnosis: model.diagnosis, checking: model.isDiagnosing, link: model.link)
 
             if let diagnosis = model.diagnosis, !model.isDiagnosing {
                 Divider()
@@ -53,7 +53,7 @@ struct DiagnosisSheet: View {
 struct DiagnosisSteps: View {
     let diagnosis: ConnectionDiagnosis?
     let checking: Bool
-    var mode: ConnectionMode = .tailscale
+    var link: any NetworkLink = TailscaleLink()
 
     /// Theme 里没有这么小的尺寸，每一步前面那个图标的边长写在这里
     private static let outcomeSymbolSize: CGFloat = 16
@@ -71,7 +71,7 @@ struct DiagnosisSteps: View {
                         .frame(width: Self.outcomeSymbolSize)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name.title(mode))
+                    Text(name.title(link))
                     Text(step(for: name)?.detail ?? (checking ? "正在检查…" : ""))
                         .font(.callout)
                         .foregroundStyle(.secondary)

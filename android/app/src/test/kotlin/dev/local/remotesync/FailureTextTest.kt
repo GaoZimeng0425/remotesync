@@ -2,6 +2,9 @@ package dev.local.remotesync
 
 import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FailureText
+import dev.local.remotesync.data.LinkAddresses
+import dev.local.remotesync.data.TailscaleLink
+import dev.local.remotesync.data.link
 import dev.local.remotesync.data.SendFailure
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -14,12 +17,16 @@ import java.net.UnknownHostException
 class FailureTextTest {
     private val refused = SendFailure.Unreachable(ConnectException("Connection refused"))
     private val lostName = SendFailure.Unreachable(IOException("请求没发出去", UnknownHostException("pad.tail31b91.ts.net")))
+    /** 本机一张私网地址都没有 */
+    private val noPrivate = LinkAddresses(tunnelPrivate = null, lanPrivate = null, hasPrivate = false, tailscale = emptyList())
+    /** 本机有私网地址 */
+    private val withPrivate = LinkAddresses(tunnelPrivate = "192.168.58.204", lanPrivate = "192.168.58.204", hasPrivate = true, tailscale = emptyList())
 
     @Test
     fun `本机没连上 Tailscale 时先说本机，免得人跑去折腾对方`() {
         assertEquals(
             "这台设备没有连上 Tailscale。请先打开 Tailscale 再重试",
-            FailureText.describe(lostName, host = "pad.tail31b91.ts.net", connected = false),
+            FailureText.describe(lostName, host = "pad.tail31b91.ts.net", link = TailscaleLink { false }),
         )
     }
 
@@ -27,11 +34,11 @@ class FailureTextTest {
     fun `对方的名字解析不了时把名字说出来`() {
         assertEquals(
             "解析不了对方的名字「pad.tail31b91.ts.net」。请确认这台设备的 Tailscale 已连接，再检查地址有没有填对",
-            FailureText.describe(lostName, host = "pad.tail31b91.ts.net", connected = true),
+            FailureText.describe(lostName, host = "pad.tail31b91.ts.net", link = TailscaleLink { true }),
         )
         assertEquals(
             "解析不了对方的名字。请确认这台设备的 Tailscale 已连接，再检查地址有没有填对",
-            FailureText.describe(lostName, connected = true),
+            FailureText.describe(lostName, link = TailscaleLink { true }),
         )
     }
 
@@ -39,11 +46,11 @@ class FailureTextTest {
     fun `对方不在线还是没开应用分不清，照旧只说连不上和超时`() {
         assertEquals(
             "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线",
-            FailureText.describe(refused, host = "100.64.23.11", connected = true),
+            FailureText.describe(refused, host = "100.64.23.11", link = TailscaleLink { true }),
         )
         assertEquals(
             "等待对方设备响应超时，请确认对方已打开 RemoteSync 且 Tailscale 在线",
-            FailureText.describe(SendFailure.Unreachable(SocketTimeoutException("Read timed out")), host = "100.64.23.11", connected = true),
+            FailureText.describe(SendFailure.Unreachable(SocketTimeoutException("Read timed out")), host = "100.64.23.11", link = TailscaleLink { true }),
         )
     }
 
@@ -63,8 +70,8 @@ class FailureTextTest {
 
     @Test
     fun `不是连接问题的失败带上原因`() {
-        assertEquals("发送失败：boom", FailureText.describe(IllegalStateException("boom"), host = "100.64.23.11", connected = true))
-        assertEquals("发送失败：IllegalStateException", FailureText.describe(IllegalStateException(), connected = true))
+        assertEquals("发送失败：boom", FailureText.describe(IllegalStateException("boom"), host = "100.64.23.11", link = TailscaleLink { true }))
+        assertEquals("发送失败：IllegalStateException", FailureText.describe(IllegalStateException(), link = TailscaleLink { true }))
     }
 
     @Test
@@ -72,7 +79,7 @@ class FailureTextTest {
         val wrapped = IOException("外层", IOException("中层", ConnectException("Connection refused")))
         assertEquals(
             "这台设备没有连上 Tailscale。请先打开 Tailscale 再重试",
-            FailureText.describe(wrapped, connected = false),
+            FailureText.describe(wrapped, link = TailscaleLink { false }),
         )
     }
 
@@ -81,11 +88,11 @@ class FailureTextTest {
     fun `飞连方式下没有私网地址就说没连上飞连`() {
         assertEquals(
             "这台设备没有连上飞连。请先连上飞连再重试",
-            FailureText.describe(refused, host = "192.168.58.204", connected = false, mode = ConnectionMode.Feilian),
+            FailureText.describe(refused, host = "192.168.58.204", link = ConnectionMode.Feilian.link { noPrivate }),
         )
         assertEquals(
             "这台设备没有连上飞连。请先连上飞连再重试",
-            FailureText.describe(lostName, host = "192.168.58.204", connected = false, mode = ConnectionMode.Feilian),
+            FailureText.describe(lostName, host = "192.168.58.204", link = ConnectionMode.Feilian.link { noPrivate }),
         )
     }
 
@@ -93,18 +100,18 @@ class FailureTextTest {
     fun `飞连方式下名字解析不了和连不上的说法跟着换`() {
         assertEquals(
             "解析不了对方的名字「192.168.58.204」。请确认这台设备的飞连已连接，再检查地址有没有填对",
-            FailureText.describe(lostName, host = "192.168.58.204", connected = true, mode = ConnectionMode.Feilian),
+            FailureText.describe(lostName, host = "192.168.58.204", link = ConnectionMode.Feilian.link { withPrivate }),
         )
         assertEquals(
             "等待对方设备响应超时，请确认对方已打开 RemoteSync 且飞连在线",
             FailureText.describe(
                 SendFailure.Unreachable(SocketTimeoutException("Read timed out")),
-                host = "192.168.58.204", connected = true, mode = ConnectionMode.Feilian,
+                host = "192.168.58.204", link = ConnectionMode.Feilian.link { withPrivate },
             ),
         )
         assertEquals(
             "无法连接到对方设备，请确认对方已打开 RemoteSync 且飞连在线",
-            FailureText.describe(refused, host = "192.168.58.204", connected = true, mode = ConnectionMode.Feilian),
+            FailureText.describe(refused, host = "192.168.58.204", link = ConnectionMode.Feilian.link { withPrivate }),
         )
     }
 }

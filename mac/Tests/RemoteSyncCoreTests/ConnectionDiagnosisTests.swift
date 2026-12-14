@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RemoteSyncCore
 
-/// 诊断一台设备能不能连上（SPEC §5.5「设备连接诊断」）。要问外面的三处都换成定死的
+/// 诊断一台设备能不能连上（SPEC §5.5「设备连接诊断」）。要问外面的两处和链路都换成定死的
 @MainActor
 @Suite struct ConnectionDiagnosisTests {
     private nonisolated static let host = "pad.tail-net.ts.net"
@@ -43,22 +43,25 @@ import Testing
         Peer(name: "平板", host: host, port: 57_290, token: Tokens.generate())
     }
 
+    /// Tailscale 的链路，读出来是定死的一份状态 */
+    private func link(_ read: @escaping @Sendable () async throws -> TailscaleStatus? = { try Self.status() }) -> any NetworkLink {
+        TailscaleLink(read: read)
+    }
+
     private func probes(
-        tailscale: @escaping @Sendable () async throws -> TailscaleStatus = { try Self.status() },
         lookup: @escaping @Sendable (String) async throws -> [String] = { _ in ["100.64.1.8"] },
         connect: @escaping @Sendable (Peer, TimeInterval) async throws -> Diagnoser.Reply = { _, _ in
             Diagnoser.Reply(info: InfoResponse(deviceName: "平板", port: 57_290), milliseconds: 12)
         }
     ) -> Diagnoser.Probes {
-        Diagnoser.Probes(tailscale: tailscale, lookup: lookup, connect: connect)
+        Diagnoser.Probes(lookup: lookup, connect: connect)
     }
 
     @Test func everythingReachableEndsWell() async throws {
         let diagnosis = await Diagnoser.run(peer: Self.peer(), probes: probes(
-            tailscale: { try Self.status(online: true) },
             lookup: { _ in ["100.64.1.8"] },
             connect: { _, _ in Self.reply() }
-        ))
+        ), link: link { try Self.status(online: true) })
 
         #expect(diagnosis.steps.map(\.name) == ConnectionDiagnosis.StepName.allCases)
         #expect(diagnosis.steps.map(\.outcome) == [.ok, .ok, .ok, .ok])
@@ -74,10 +77,9 @@ import Testing
         let lookedUp = Probe(false)
         let connected = Probe(false)
         let diagnosis = await Diagnoser.run(peer: Self.peer(), probes: probes(
-            tailscale: { try Self.status(backend: backend) },
             lookup: { _ in lookedUp.value = true; return [] },
             connect: { _, _ in connected.value = true; throw SendFailure.transport("不该查到这里") }
-        ))
+        ), link: link { try Self.status(backend: backend) })
 
         #expect(diagnosis.steps.map(\.outcome) == [.failed, .skipped, .skipped, .skipped])
         #expect(diagnosis.steps.map(\.detail) == [detail, "前面有一步没过，没查", "前面有一步没过，没查", "前面有一步没过，没查"])
@@ -90,7 +92,7 @@ import Testing
         TailscaleStatus.Failure.executableNotFound, .commandFailed(1), .unexpectedOutput,
     ])
     func anUnreadableLocalTailscaleIsOnlyAWarning(trouble: TailscaleStatus.Failure) async throws {
-        let diagnosis = await Diagnoser.run(peer: Self.peer(), probes: probes(tailscale: { throw trouble }))
+        let diagnosis = await Diagnoser.run(peer: Self.peer(), probes: probes(), link: TailscaleLink(read: { throw trouble }))
 
         #expect(diagnosis.steps.map(\.outcome) == [.warning, .skipped, .ok, .ok])
         #expect(diagnosis.steps.map(\.detail) == ["读不到本机的 Tailscale 状态", "读不到本机的 Tailscale 状态，没法查", "解析到 100.64.1.8", "连得上，12 毫秒，对方是「平板」"])
@@ -100,9 +102,9 @@ import Testing
     @Test func anOfflinePeerIsAWarningAndTheLastStepDecides() async throws {
         let lastSeen = ISO8601DateFormatter().date(from: "2026-12-10T08:30:00Z")
         let offline: @Sendable () async throws -> TailscaleStatus = { try Self.status(online: false, lastSeen: "2026-12-10T08:30:00Z") }
-        let reachable = await Diagnoser.run(peer: Self.peer(), probes: probes(tailscale: offline))
-        let refused = await Diagnoser.run(peer: Self.peer(), probes: probes(tailscale: offline, connect: { _, _ in throw URLError(.cannotConnectToHost) }))
-        let timedOut = await Diagnoser.run(peer: Self.peer(), probes: probes(tailscale: offline, connect: { _, _ in throw URLError(.timedOut) }))
+        let reachable = await Diagnoser.run(peer: Self.peer(), probes: probes(), link: link(offline))
+        let refused = await Diagnoser.run(peer: Self.peer(), probes: probes(connect: { _, _ in throw URLError(.cannotConnectToHost) }), link: link(offline))
+        let timedOut = await Diagnoser.run(peer: Self.peer(), probes: probes(connect: { _, _ in throw URLError(.timedOut) }), link: link(offline))
 
         #expect(reachable.steps.map(\.outcome) == [.ok, .warning, .ok, .ok])
         #expect(reachable.steps.map(\.detail)[1] == "不在线" + Formatters.lastSeen(lastSeen))
@@ -115,7 +117,7 @@ import Testing
     }
 
     @Test func aPeerMissingFromTailscaleIsSkippedNotFailed() async throws {
-        let diagnosis = await Diagnoser.run(peer: Self.peer(), probes: probes(tailscale: { try Self.status(listed: false) }))
+        let diagnosis = await Diagnoser.run(peer: Self.peer(), probes: probes(), link: link { try Self.status(listed: false) })
 
         #expect(diagnosis.steps.map(\.outcome) == [.ok, .skipped, .ok, .ok])
         #expect(diagnosis.steps.map(\.detail)[1] == "本机的 Tailscale 列表里没有这台设备")
@@ -126,7 +128,7 @@ import Testing
         let lookedUp = Probe(false)
         let diagnosis = await Diagnoser.run(peer: Self.peer(host: "100.64.1.8"), probes: probes(
             lookup: { _ in lookedUp.value = true; return [] }
-        ))
+        ), link: link())
 
         #expect(diagnosis.steps.map(\.outcome) == [.ok, .ok, .skipped, .ok])
         #expect(diagnosis.steps.map(\.detail)[2] == "记的就是 IP")
@@ -144,7 +146,7 @@ import Testing
                 throw URLError(.cannotFindHost)
             },
             connect: { _, _ in connected.value = true; return Self.reply() }
-        ))
+        ), link: link())
 
         // 结论里写的是对端记的 host
         #expect(askedName.value == "pad.tail-net.ts.net")
@@ -186,7 +188,7 @@ import Testing
         case .transport:
             expected = ("连不上", "证书不对")
         }
-        let diagnosis = await Diagnoser.run(peer: Self.peer(), probes: probes(connect: { _, _ in throw trouble.error }))
+        let diagnosis = await Diagnoser.run(peer: Self.peer(), probes: probes(connect: { _, _ in throw trouble.error }), link: link())
 
         #expect(diagnosis.steps.map(\.outcome) == [.ok, .ok, .ok, .failed])
         let last = try #require(diagnosis.steps.last)
@@ -196,7 +198,7 @@ import Testing
 
     @Test func connectingWaitsAtMostFiveSeconds() async throws {
         let asked = Probe<TimeInterval?>(nil)
-        _ = await Diagnoser.run(peer: Self.peer(), probes: probes(connect: { _, timeout in asked.value = timeout; return Self.reply() }))
+        _ = await Diagnoser.run(peer: Self.peer(), probes: probes(connect: { _, timeout in asked.value = timeout; return Self.reply() }), link: link())
 
         #expect(asked.value == 5)
         #expect(Diagnoser.connectTimeout == 5)
@@ -258,13 +260,17 @@ import Testing
     }
 
     private func probes(
-        tailscale: @escaping @Sendable () async throws -> TailscaleStatus = { try Self.status() },
         lookup: @escaping @Sendable (String) async throws -> [String] = { _ in ["192.168.58.151"] },
         connect: @escaping @Sendable (Peer, TimeInterval) async throws -> Diagnoser.Reply = { _, _ in
             Diagnoser.Reply(info: InfoResponse(deviceName: "平板", port: 57_290), milliseconds: 12)
         }
     ) -> Diagnoser.Probes {
-        Diagnoser.Probes(tailscale: tailscale, lookup: lookup, connect: connect)
+        Diagnoser.Probes(lookup: lookup, connect: connect)
+    }
+
+    /// 飞连的链路，本机网卡读出来是定死的 [addresses] */
+    private func link(_ addresses: [InterfaceAddress]) -> any NetworkLink {
+        ConnectionMode.feilian.link(addresses: { addresses })
     }
 
     private let peer = Peer(name: "平板", host: "192.168.58.151", port: 57_290, token: Tokens.generate())
@@ -273,9 +279,11 @@ import Testing
         let askedTailscale = Box(false)
         let diagnosis = await Diagnoser.run(
             peer: peer,
-            probes: probes(tailscale: { askedTailscale.value = true; return try Self.status() }),
-            mode: .feilian,
-            addresses: [InterfaceAddress(name: "utun5", address: "192.168.58.204")]
+            probes: probes(),
+            link: ConnectionMode.feilian.link(
+                tailscale: { askedTailscale.value = true; return try Self.status() },
+                addresses: { [InterfaceAddress(name: "utun5", address: "192.168.58.204")] }
+            )
         )
         #expect(!askedTailscale.value)
         #expect(diagnosis.steps.map(\.outcome) == [.ok, .skipped, .skipped, .ok])
@@ -288,8 +296,7 @@ import Testing
         let diagnosis = await Diagnoser.run(
             peer: peer,
             probes: probes(connect: { _, _ in connected.value = true; throw URLError(.timedOut) }),
-            mode: .feilian,
-            addresses: [InterfaceAddress(name: "lo0", address: "127.0.0.1")]
+            link: link([InterfaceAddress(name: "lo0", address: "127.0.0.1")])
         )
         #expect(diagnosis.steps.map(\.outcome) == [.failed, .skipped, .skipped, .skipped])
         #expect(diagnosis.steps[0].detail == "没有连上")
@@ -302,8 +309,7 @@ import Testing
         let diagnosis = await Diagnoser.run(
             peer: peer,
             probes: probes(connect: { _, _ in throw URLError(.timedOut) }),
-            mode: .feilian,
-            addresses: [InterfaceAddress(name: "utun5", address: "192.168.58.204")]
+            link: link([InterfaceAddress(name: "utun5", address: "192.168.58.204")])
         )
         #expect(diagnosis.verdict == "无法连接到对方设备，请确认对方已打开 RemoteSync 且飞连在线")
     }
@@ -312,18 +318,19 @@ import Testing
         let diagnosis = await Diagnoser.run(
             peer: Peer(name: "平板", host: "pad.example.com", port: 57_290, token: Tokens.generate()),
             probes: probes(lookup: { _ in throw URLError(.cannotFindHost) }),
-            mode: .feilian,
-            addresses: [InterfaceAddress(name: "utun5", address: "192.168.58.204")]
+            link: link([InterfaceAddress(name: "utun5", address: "192.168.58.204")])
         )
         #expect(diagnosis.verdict == "解析不了对方的名字「pad.example.com」。请确认这台设备的飞连已连接，再检查地址有没有填对")
     }
 
-    @Test func theFirstTwoTitlesFollowTheMode() {
-        #expect(ConnectionDiagnosis.StepName.localTailscale.title(.feilian) == "本机的飞连")
-        #expect(ConnectionDiagnosis.StepName.peerOnTailscale.title(.feilian) == "对方在飞连上")
-        #expect(ConnectionDiagnosis.StepName.nameLookup.title(.feilian) == "对方的名字")
-        #expect(ConnectionDiagnosis.StepName.remoteSync.title(.feilian) == "对方的 RemoteSync")
-        #expect(ConnectionDiagnosis.StepName.localTailscale.title(.tailscale) == "本机的 Tailscale")
-        #expect(ConnectionDiagnosis.StepName.peerOnTailscale.title(.tailscale) == "对方在 Tailscale 上")
+    @Test func theFirstTwoTitlesFollowTheLink() {
+        let feilian = link([])
+        #expect(ConnectionDiagnosis.StepName.localTailscale.title(feilian) == "本机的飞连")
+        #expect(ConnectionDiagnosis.StepName.peerOnTailscale.title(feilian) == "对方在飞连上")
+        #expect(ConnectionDiagnosis.StepName.nameLookup.title(feilian) == "对方的名字")
+        #expect(ConnectionDiagnosis.StepName.remoteSync.title(feilian) == "对方的 RemoteSync")
+        let tailscale = TailscaleLink(read: { nil })
+        #expect(ConnectionDiagnosis.StepName.localTailscale.title(tailscale) == "本机的 Tailscale")
+        #expect(ConnectionDiagnosis.StepName.peerOnTailscale.title(tailscale) == "对方在 Tailscale 上")
     }
 }

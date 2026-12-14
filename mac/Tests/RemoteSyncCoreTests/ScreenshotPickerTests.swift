@@ -15,9 +15,9 @@ import Testing
         list: @escaping @Sendable (Peer) async throws -> [Screenshot] = { _ in [] },
         thumbnail: @escaping @Sendable (Peer, String) async throws -> Data = { _, _ in Data() },
         fetch: @escaping @Sendable (Peer, String) async throws -> UUID = { _, _ in UUID() },
-        tailscale: @escaping @Sendable () async -> TailscaleStatus? = { nil }
+        link: @escaping @Sendable () -> any NetworkLink = { TailscaleLink(read: { nil }) }
     ) -> ScreenshotPicker {
-        ScreenshotPicker(list: list, thumbnail: thumbnail, fetch: fetch, tailscale: tailscale)
+        ScreenshotPicker(list: list, thumbnail: thumbnail, fetch: fetch, link: link)
     }
 
     @Test(arguments: [(nil as String?, true), ("", true), ("android", true), ("Android", true), ("ANDROID", true), ("macOS", false), ("linux", false)])
@@ -38,7 +38,7 @@ import Testing
             },
             thumbnail: { _, _ in Data() },
             fetch: { _, _ in UUID() },
-            tailscale: { nil }
+            link: { TailscaleLink(read: { nil }) }
         )
         holder.value = picker
         await picker.open(for: peer)
@@ -128,54 +128,54 @@ import Testing
         #expect(picker.fetching == nil)
     }
 
-    @Test func wordingForListFailuresIsVerbatim() {
+    @Test func wordingForListFailuresIsVerbatim() async {
         let host = "pad.tail31b91.ts.net"
         let off = SendFailure.rejected(status: 403, code: "screenshots_off", message: "开关关着")
         #expect(
-            ScreenshotText.listFailure(off, host: host, status: nil)
+            await ScreenshotText.listFailure(off, host: host, link: TailscaleLink(read: { nil }))
                 == "对方设备没有允许取截图。请在对方设备打开 RemoteSync，在设置里打开「允许已配对的设备取截图」。"
         )
         let missing = SendFailure.rejected(status: 404, code: "not_found", message: nil)
-        #expect(ScreenshotText.listFailure(missing, host: host, status: nil) == "对方设备不支持取截图，只有 Android 设备可以。")
+        #expect(await ScreenshotText.listFailure(missing, host: host, link: TailscaleLink(read: { nil })) == "对方设备不支持取截图，只有 Android 设备可以。")
         let refused = URLError(.cannotConnectToHost)
         #expect(
-            ScreenshotText.listFailure(refused, host: host, status: nil)
+            await ScreenshotText.listFailure(refused, host: host, link: TailscaleLink(read: { nil }))
                 == "没能读取截图：无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线。"
         )
         let expired = SendFailure.rejected(status: 401, code: "unauthorized", message: nil)
-        #expect(ScreenshotText.listFailure(expired, host: host, status: nil) == "没能读取截图：配对已失效，请重新配对。")
+        #expect(await ScreenshotText.listFailure(expired, host: host, link: TailscaleLink(read: { nil })) == "没能读取截图：配对已失效，请重新配对。")
         // 原因自己带着句号时不再加一个
         let badAddress = SendFailure.transport("地址「pad」或端口 0 不合法，请检查后重试。")
-        #expect(ScreenshotText.listFailure(badAddress, host: host, status: nil) == "没能读取截图：地址「pad」或端口 0 不合法，请检查后重试。")
+        #expect(await ScreenshotText.listFailure(badAddress, host: host, link: TailscaleLink(read: { nil })) == "没能读取截图：地址「pad」或端口 0 不合法，请检查后重试。")
         // 别的 403 不是开关的事，照一般的拒绝说
         let outside = SendFailure.rejected(status: 403, code: "forbidden_network", message: nil)
-        #expect(ScreenshotText.listFailure(outside, host: host, status: nil) == "没能读取截图：对方拒绝了请求。")
+        #expect(await ScreenshotText.listFailure(outside, host: host, link: TailscaleLink(read: { nil })) == "没能读取截图：对方拒绝了请求。")
     }
 
-    @Test func wordingForFetchFailureIsVerbatim() {
+    @Test func wordingForFetchFailureIsVerbatim() async {
         let missing = SendFailure.rejected(status: 404, code: "not_found", message: nil)
-        #expect(ScreenshotText.fetchFailure(missing, host: "pad", status: nil) == "没能取回这张截图：这张截图已经不在对方设备上了。")
+        #expect(await ScreenshotText.fetchFailure(missing, host: "pad", link: TailscaleLink(read: { nil })) == "没能取回这张截图：这张截图已经不在对方设备上了。")
         // 列表读了以后对方把开关关了
         let off = SendFailure.rejected(status: 403, code: "screenshots_off", message: nil)
         #expect(
-            ScreenshotText.fetchFailure(off, host: "pad", status: nil)
+            await ScreenshotText.fetchFailure(off, host: "pad", link: TailscaleLink(read: { nil }))
                 == "对方设备没有允许取截图。请在对方设备打开 RemoteSync，在设置里打开「允许已配对的设备取截图」。"
         )
         let refused = URLError(.cannotConnectToHost)
         #expect(
-            ScreenshotText.fetchFailure(refused, host: "pad", status: nil)
+            await ScreenshotText.fetchFailure(refused, host: "pad", link: TailscaleLink(read: { nil }))
                 == "没能取回这张截图：无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线。"
         )
         // 别的 403 不是开关的事，照一般的拒绝说
         let outside = SendFailure.rejected(status: 403, code: "forbidden_network", message: nil)
-        #expect(ScreenshotText.fetchFailure(outside, host: "pad", status: nil) == "没能取回这张截图：对方拒绝了请求。")
+        #expect(await ScreenshotText.fetchFailure(outside, host: "pad", link: TailscaleLink(read: { nil })) == "没能取回这张截图：对方拒绝了请求。")
     }
 
-    /// 连接类的失败才去问 Tailscale；403、404 有固定的话，不问
-    @Test func pickerAsksTailscaleOnlyForConnectionTrouble() async throws {
+    /// 连接类的失败才去问链路；403、404 有固定的话，不问
+    @Test func pickerAsksTheLinkForConnectionTroubleButNotForRejections() async throws {
         let asks = Box(0)
-        let counter: @Sendable () async -> TailscaleStatus? = { asks.value += 1; return nil }
-        let refusedPicker = makePicker(list: { _ in throw URLError(.cannotConnectToHost) }, tailscale: counter)
+        let counter: @Sendable () -> any NetworkLink = { TailscaleLink(read: { asks.value += 1; return nil }) }
+        let refusedPicker = makePicker(list: { _ in throw URLError(.cannotConnectToHost) }, link: counter)
         await refusedPicker.open(for: peer)
         #expect(asks.value == 1)
         #expect(
@@ -183,7 +183,7 @@ import Testing
         )
 
         let off = SendFailure.rejected(status: 403, code: "screenshots_off", message: nil)
-        let offPicker = makePicker(list: { _ in throw off }, tailscale: counter)
+        let offPicker = makePicker(list: { _ in throw off }, link: counter)
         await offPicker.open(for: peer)
         #expect(asks.value == 1)
         #expect(
@@ -191,7 +191,7 @@ import Testing
         )
 
         let missing = SendFailure.rejected(status: 404, code: "not_found", message: nil)
-        let missingPicker = makePicker(list: { _ in throw missing }, tailscale: counter)
+        let missingPicker = makePicker(list: { _ in throw missing }, link: counter)
         await missingPicker.open(for: peer)
         #expect(asks.value == 1)
         #expect(missingPicker.phase == .failed("对方设备不支持取截图，只有 Android 设备可以。"))

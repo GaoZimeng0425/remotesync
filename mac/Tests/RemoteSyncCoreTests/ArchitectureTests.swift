@@ -44,14 +44,12 @@ import Testing
     }
 
     /// 连接方式是设置里的东西：它的定义、挑网的登记、存它的地方和选它的界面，只许在这几处出现 */
-    private static let modeBelongsIn = ["RemoteSyncCore/Admission", "RemoteSyncCore/Models", "RemoteSyncCore/Stores", "RemoteSync/SettingsView"]
+    private static let modeBelongsIn = [
+        "RemoteSyncCore/Admission", "RemoteSyncCore/NetworkLink", "RemoteSyncCore/Models", "RemoteSyncCore/Stores", "RemoteSync/SettingsView",
+    ]
 
     /// 其余还在按连接方式分叉的文件。每清掉一处就从这里删一行，空了就是全部收进了网络的类型 */
-    private static let stillBranchingOnMode = [
-        "RemoteSyncCore/PeerChannel", "RemoteSyncCore/ProtocolError", "RemoteSyncCore/Screenshots", "RemoteSyncCore/Sender",
-        "RemoteSyncCore/ConnectionDiagnosis",
-        "RemoteSync/AppModel", "RemoteSync/ContentView", "RemoteSync/DiagnosisSheet",
-    ]
+    private static let stillBranchingOnMode = ["RemoteSyncCore/PeerChannel", "RemoteSync/AppModel", "RemoteSync/ContentView"]
 
     private static func filesMentioningTheMode() -> [String] {
         sources.filter { mentions($0.text, "ConnectionMode") }.map(\.key)

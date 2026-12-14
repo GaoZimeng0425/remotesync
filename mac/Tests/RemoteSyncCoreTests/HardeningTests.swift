@@ -346,7 +346,7 @@ final class RawConnection: @unchecked Sendable {
         let orphan = Message(peerID: UUID(), direction: .sent, kind: .text, text: "对端没了", createdAt: 5, state: .queued)
         try messagesB.append(orphan)
 
-        let senderB = Sender(peers: peersB, messages: messagesB, tailscale: { nil })
+        let senderB = Sender(peers: peersB, messages: messagesB, link: { TailscaleLink(read: { nil }) })
         senderB.requeueInterrupted()
 
         for message in messagesB.messages.prefix(2) {

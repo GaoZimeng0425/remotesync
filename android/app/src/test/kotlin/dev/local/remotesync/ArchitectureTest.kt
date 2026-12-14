@@ -44,10 +44,11 @@ class ArchitectureTest {
     }
 
     /** 连接方式是设置里的东西：它的定义、挑网的登记、存它的地方和选它的界面，只许在这几处出现 */
-    private val modeBelongsIn = listOf("data/ConnectionMode", "data/Admission", "data/SettingsStore", "ui/SettingsScreen")
+    private val modeBelongsIn =
+        listOf("data/ConnectionMode", "data/Admission", "data/NetworkLink", "data/SettingsStore", "ui/SettingsScreen")
 
     /** 其余还在按连接方式分叉的文件。每清掉一处就从这里删一行，空了就是全部收进了网络的类型 */
-    private val stillBranchingOnMode = listOf("data/ProtocolError", "net/Sender", "ui/AddPeerScreen", "ui/AppViewModel")
+    private val stillBranchingOnMode = listOf("ui/AddPeerScreen", "ui/AppViewModel")
 
     private fun filesMentioningTheMode(): List<String> = sources.filter { mentions(it.second, "ConnectionMode") }.map { it.first }
 

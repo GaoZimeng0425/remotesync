@@ -108,6 +108,8 @@ final class AppModel {
     private weak var mainWindow: NSWindow?
 
     private var server: HTTPServer?
+    /// 链路的入口。初始化到一半时还不能把自己交给闭包，而 Sender 和取截图要在中途建，所以先把这个交给它们 */
+    private let entry = LinkEntry()
     @ObservationIgnored private var pasteShortcut: ObserverToken?
     private var started = false
 
@@ -127,7 +129,9 @@ final class AppModel {
         // bearer 是随 config 一起更新的令牌快照，ownToken 每次发请求时读它此刻的值
         let mode = config.mode
         let bearer = config.bearer
-        sender = Sender(peers: peers, messages: messages, ownToken: { bearer.value }, mode: { mode.current })
+        // 闭包要抓的是这个盒子，不是还没初始化完的自己
+        let linkEntry = entry
+        sender = Sender(peers: peers, messages: messages, ownToken: { bearer.value }, link: { linkEntry.link() })
         service = ReceiveService(config: config, peers: peers, messages: messages, paths: paths)
         pairing = PairingCoordinator()
         // 取截图和打招呼共用同一份按对端缓存的客户端，不每轮每台新建 URLSession
@@ -136,7 +140,7 @@ final class AppModel {
             list: { peer in try await clients.client(for: peer).screenshots() },
             thumbnail: { peer, id in try await clients.client(for: peer).screenshotThumbnail(id: id) },
             fetch: { peer, id in try await clients.client(for: peer).fetchScreenshot(id: id) },
-            mode: { mode.current }
+            link: { linkEntry.link() }
         )
         announcer = Announcer(
             peers: peers,
@@ -175,7 +179,21 @@ final class AppModel {
             }
         }
         activationToken = ObserverToken { notifications.removeObserver(activation) }
+        // 到这里成员都齐了，才能把自己交给闭包。链路可能在别的线程上被问，所以经下面两个主线程上的方法去读
+        entry.fill { [mode = config.mode, weak self] in
+            mode.current.link(
+                tailscale: { [weak self] in try await self?.readTailscaleForNetworkLink() },
+                addresses: { [weak self] in await self?.localAddressesForNetworkLink() ?? [] }
+            )
+        }
     }
+
+    /// 此刻的链路（SPEC §5.1）：发不出去、诊断时问它本机和对方在这种网上是什么情况 */
+    var link: any NetworkLink { entry.link() }
+
+    func readTailscaleForNetworkLink() async throws -> TailscaleStatus { try await readTailscale() }
+
+    func localAddressesForNetworkLink() -> [InterfaceAddress] { readLocalAddresses() }
 
     var selectedPeer: Peer? {
         selectedPeerID.flatMap { peers.peer(id: $0) }
@@ -339,7 +357,7 @@ final class AppModel {
             selectedPeerID = stored.id
             return (true, nil)
         } catch {
-            return (false, FailureText.describe(error))
+            return (false, await FailureText.describe(error, host: host, link: link))
         }
     }
 
@@ -425,7 +443,7 @@ final class AppModel {
     var peerPendingDiagnosis: Peer?
     private(set) var diagnosis: ConnectionDiagnosis?
     private(set) var isDiagnosing = false
-    /// 诊断要问外面的三处。测试换成定死的
+    /// 诊断要问外面的两处。测试换成定死的
     var diagnosisProbes: Diagnoser.Probes
 
     /// 查一台设备能不能连上（SPEC §5.5「设备连接诊断」）。只查不改
@@ -433,7 +451,7 @@ final class AppModel {
         isDiagnosing = true
         diagnosis = nil
         let result = await Diagnoser.run(
-            peer: peer, probes: diagnosisProbes, mode: config.config.connectionMode, addresses: readLocalAddresses()
+            peer: peer, probes: diagnosisProbes, link: link
         )
         // 查到一半页关了，这一份不留；isDiagnosing 等下次打开时重新置
         guard peerPendingDiagnosis?.id == peer.id else { return }
@@ -764,4 +782,12 @@ private final class PeerClientCache: @unchecked Sendable {
             return client
         }
     }
+}
+
+/// 先把入口交给 Sender 和取截图，AppModel 初始化完了再填上真的链路 */
+private final class LinkEntry: Sendable {
+    private let entry: Mutex<@Sendable () -> any NetworkLink> = Mutex({ TailscaleLink() })
+
+    func fill(_ entry: @escaping @Sendable () -> any NetworkLink) { self.entry.withLock { $0 = entry } }
+    func link() -> any NetworkLink { entry.withLock { $0 }() }
 }

@@ -9,27 +9,21 @@ public extension Peer {
     }
 }
 
-/// 取截图失败时给用户看的话（SPEC §5.5）。对方明确回的 403、404 有固定的话，
-/// 不问 Tailscale；其余的连接类失败要先问好 Tailscale 再把状态传进来。飞连方式下的说法见 FailureText
+/// 取截图失败时给用户看的话（SPEC §5.5）。对方明确回的 403、404 有固定的话，不问链路；
+/// 其余的连接类失败问链路，说法见 FailureText
 public enum ScreenshotText {
     private static let off = "对方设备没有允许取截图。请在对方设备打开 RemoteSync，在设置里打开「允许已配对的设备取截图」。"
 
-    public static func listFailure(
-        _ error: any Error, host: String, status: TailscaleStatus?,
-        mode: ConnectionMode = .tailscale, hasPrivateAddress: Bool = true
-    ) -> String {
+    public static func listFailure(_ error: any Error, host: String, link: any NetworkLink) async -> String {
         if isRejected(error, status: 403, code: "screenshots_off") { return off }
         if isRejected(error, status: 404) { return "对方设备不支持取截图，只有 Android 设备可以。" }
-        return "没能读取截图：" + sentence(FailureText.describe(error, host: host, status: status, mode: mode, hasPrivateAddress: hasPrivateAddress))
+        return "没能读取截图：" + sentence(await FailureText.describe(error, host: host, link: link))
     }
 
-    public static func fetchFailure(
-        _ error: any Error, host: String, status: TailscaleStatus?,
-        mode: ConnectionMode = .tailscale, hasPrivateAddress: Bool = true
-    ) -> String {
+    public static func fetchFailure(_ error: any Error, host: String, link: any NetworkLink) async -> String {
         if isRejected(error, status: 404) { return "没能取回这张截图：这张截图已经不在对方设备上了。" }
         if isRejected(error, status: 403, code: "screenshots_off") { return off }
-        return "没能取回这张截图：" + sentence(FailureText.describe(error, host: host, status: status, mode: mode, hasPrivateAddress: hasPrivateAddress))
+        return "没能取回这张截图：" + sentence(await FailureText.describe(error, host: host, link: link))
     }
 
     /// 对方明确拒绝的请求才看得出状态码和错误码。[code] 是 nil 时不看错误码
@@ -66,25 +60,19 @@ public final class ScreenshotPicker {
     private let list: @Sendable (Peer) async throws -> [Screenshot]
     private let thumbnail: @Sendable (Peer, String) async throws -> Data
     private let deliver: @Sendable (Peer, String) async throws -> UUID
-    private let tailscale: @Sendable () async -> TailscaleStatus?
-    /// 此刻的连接方式和本机的网卡地址，失败归因用。测试里换成定死的
-    private let mode: @Sendable () -> ConnectionMode
-    private let localAddresses: @Sendable () -> [InterfaceAddress]
+    /// 此刻的链路，失败归因时问它。默认是 Tailscale 的链路、真读系统；测试里换成定死的
+    private let link: @Sendable () -> any NetworkLink
 
     public init(
         list: @escaping @Sendable (Peer) async throws -> [Screenshot],
         thumbnail: @escaping @Sendable (Peer, String) async throws -> Data,
         fetch deliver: @escaping @Sendable (Peer, String) async throws -> UUID,
-        tailscale: @escaping @Sendable () async -> TailscaleStatus? = { try? await TailscaleStatus.current() },
-        mode: @escaping @Sendable () -> ConnectionMode = { .tailscale },
-        localAddresses: @escaping @Sendable () -> [InterfaceAddress] = { LocalAddresses.systemAddresses() }
+        link: @escaping @Sendable () -> any NetworkLink = { TailscaleLink() }
     ) {
         self.list = list
         self.thumbnail = thumbnail
         self.deliver = deliver
-        self.tailscale = tailscale
-        self.mode = mode
-        self.localAddresses = localAddresses
+        self.link = link
     }
 
     /// 打开浮窗时现读一次列表，上一次的旧状态清掉
@@ -97,8 +85,7 @@ public final class ScreenshotPicker {
         do {
             phase = .loaded(try await list(peer))
         } catch {
-            let (status, connectionMode, hasPrivate) = await context(for: error)
-            phase = .failed(ScreenshotText.listFailure(error, host: peer.host, status: status, mode: connectionMode, hasPrivateAddress: hasPrivate))
+            phase = .failed(await ScreenshotText.listFailure(error, host: peer.host, link: link()))
         }
     }
 
@@ -118,8 +105,7 @@ public final class ScreenshotPicker {
             _ = try await deliver(peer, screenshot.id)
             fetched = screenshot.id
         } catch {
-            let (status, connectionMode, hasPrivate) = await context(for: error)
-            fetchFailure = ScreenshotText.fetchFailure(error, host: peer.host, status: status, mode: connectionMode, hasPrivateAddress: hasPrivate)
+            fetchFailure = await ScreenshotText.fetchFailure(error, host: peer.host, link: link())
         }
         fetching = nil
     }
@@ -128,12 +114,5 @@ public final class ScreenshotPicker {
         let taken = fetched
         fetched = nil
         return taken
-    }
-
-    /// 连接类的失败才去问 Tailscale，能把「谁没连上」说准；对方明确拒绝的失败不问，飞连方式下不问
-    private func context(for error: any Error) async -> (status: TailscaleStatus?, mode: ConnectionMode, hasPrivateAddress: Bool) {
-        let connectionMode = mode()
-        let status = FailureText.isConnectionTrouble(error) && connectionMode == .tailscale ? await tailscale() : nil
-        return (status, connectionMode, LocalAddresses.hasPrivate(localAddresses()))
     }
 }

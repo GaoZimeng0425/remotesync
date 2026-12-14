@@ -7,6 +7,8 @@ import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageState
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.SendFailure
+import dev.local.remotesync.data.NetworkLink
+import dev.local.remotesync.data.TailscaleLink
 import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.net.PeerClient
@@ -48,10 +50,11 @@ class CancelSendTest {
     }
 
     /** 本机连没连上各处不一样，用例里定死，说法才不随机器变 */
-    private fun senderOf(h: Harness, connected: () -> Boolean? = { true }) = Sender(
+    /** 本机链路默认是连着的 Tailscale；要换就传 [link] */
+    private fun senderOf(h: Harness, link: () -> NetworkLink = { TailscaleLink { true } }) = Sender(
         h.peers, h.messages, h.paths, scope,
         ownToken = { h.config.config.token },
-        connected = connected,
+        link = link,
     )
 
     /** 起好服务端、配对完成，返回对端 */
@@ -79,7 +82,7 @@ class CancelSendTest {
         var copy: File? = null
         try {
             val peerA = pairUp(host, sideB)
-            val sender = Sender(sideB.peers, sideB.messages, sideB.paths, CoroutineScope(SupervisorJob() + gated), connected = { true })
+            val sender = Sender(sideB.peers, sideB.messages, sideB.paths, CoroutineScope(SupervisorJob() + gated), link = { TailscaleLink { true } })
             val message = sender.sendFile(picked(sideB, 1), "排队就取消.bin", "application/octet-stream", peerA.id)
             copy = File(requireNotNull(message.filePath)).parentFile.also { it.setWritable(false, false) }
             sender.cancelSend(message)

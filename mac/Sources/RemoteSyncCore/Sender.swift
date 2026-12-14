@@ -17,31 +17,23 @@ public final class Sender {
     private var clients: [UUID: PeerClient] = [:]
     /// 还在路上的上传的把手，取消发送时按消息 ID 找到它停掉
     private var uploads: [UUID: UploadHandle] = [:]
-    /// 发送失败时问一次本机的 Tailscale 状态，用它把「谁没连上」说准。单测里换成定死的；飞连方式下不问
-    private let tailscale: @Sendable () async -> TailscaleStatus?
-    /// 此刻的连接方式和本机的网卡地址，发不出去时用来归因（SPEC §5.1）。测试里换成定死的
-    private let mode: @Sendable () -> ConnectionMode
-    private let localAddresses: @Sendable () -> [InterfaceAddress]
+    /// 此刻的链路，发不出去时问它是谁没连上（SPEC §5.1）。默认是 Tailscale 的链路、真读系统；测试里换成定死的
+    private let link: @Sendable () -> any NetworkLink
     /// 这台设备此刻的令牌，进请求头 `X-RemoteSync-From`。每次建客户端时读，重新生成令牌后发出去的就是新的
     private let ownToken: @Sendable () -> String
     /// 一条消息有了结果（送达或失败）时叫一次。取消发送的消息已经不在库里，不算
     public var onSettled: ((Message, DeliveryState) -> Void)?
 
-    /// [tailscale] 见同名属性。[mode] 和 [localAddresses] 默认真读系统，测试里传定死的
     public init(
         peers: PeerStore,
         messages: MessageStore,
         ownToken: @escaping @Sendable () -> String = { "" },
-        tailscale: @escaping @Sendable () async -> TailscaleStatus? = { try? await TailscaleStatus.current() },
-        mode: @escaping @Sendable () -> ConnectionMode = { .tailscale },
-        localAddresses: @escaping @Sendable () -> [InterfaceAddress] = { LocalAddresses.systemAddresses() }
+        link: @escaping @Sendable () -> any NetworkLink = { TailscaleLink() }
     ) {
         self.peers = peers
         self.messages = messages
         self.ownToken = ownToken
-        self.tailscale = tailscale
-        self.mode = mode
-        self.localAddresses = localAddresses
+        self.link = link
     }
 
     /// 空白文字不入队，返回 nil
@@ -147,15 +139,9 @@ public final class Sender {
         progress.clear(message.id)
     }
 
-    /// 连对方的路上断掉的失败，问一下 Tailscale 能说准是本机没连上还是对方不在线；飞连方式下不问，只看本机有没有私网地址
+    /// 发不出去时问一下链路，能说准是本机没连上还是对方不在线
     private func reason(for error: any Error, host: String) async -> String {
-        guard FailureText.isConnectionTrouble(error) else { return FailureText.describe(error) }
-        let connectionMode = mode()
-        let status = connectionMode == .tailscale ? await tailscale() : nil
-        return FailureText.describe(
-            error, host: host, status: status, mode: connectionMode,
-            hasPrivateAddress: LocalAddresses.hasPrivate(localAddresses())
-        )
+        await FailureText.describe(error, host: host, link: link())
     }
 
     /// 同一个对端复用会话，连接可以接着用；对端的地址、端口或令牌变了才换新的

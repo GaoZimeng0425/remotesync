@@ -22,7 +22,7 @@ struct ScreenshotPopoverTests {
             list: { _ in items },
             thumbnail: { _, id in id == "9" ? Self.solid(.systemRed) : Self.solid(.systemBlue) },
             fetch: { _, _ in UUID() },
-            tailscale: { nil }
+            link: { TailscaleLink(read: { nil }) }
         )
         await picker.open(for: peer)
         for item in items {
@@ -75,7 +75,7 @@ struct ScreenshotPopoverTests {
             list: { _ in throw SendFailure.rejected(status: 403, code: "screenshots_off", message: nil) },
             thumbnail: { _, _ in Data() },
             fetch: { _, _ in UUID() },
-            tailscale: { nil }
+            link: { TailscaleLink(read: { nil }) }
         )
         await picker.open(for: peer)
         let bitmap = try await render(ScreenshotPopover(peer: peer, picker: picker), name: "failed") {
@@ -109,7 +109,7 @@ struct ScreenshotPopoverTests {
                 while !hold.released { try await Task.sleep(for: .milliseconds(20)) }
                 return UUID()
             },
-            tailscale: { nil }
+            link: { TailscaleLink(read: { nil }) }
         )
         await picker.open(for: peer)
         for item in items {
