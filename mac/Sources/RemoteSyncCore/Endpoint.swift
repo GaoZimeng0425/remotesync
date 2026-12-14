@@ -13,6 +13,9 @@ public enum Endpoint: Hashable, Sendable {
     /// 文字消息体的上限，1 MiB（SPEC §3.4） */
     public static let textLimit = 1 << 20
 
+    /// 协议的默认端口，两端一致（SPEC §3.1） */
+    public static let defaultPort = 57_290
+
     public var method: String {
         switch self {
         case .info, .screenshotList, .screenshotThumbnail: "GET"
@@ -50,5 +53,12 @@ public enum Endpoint: Hashable, Sendable {
 
     public static func screenshotFetchPath(id: String) -> String {
         screenshotFetch.path.replacingOccurrences(of: "{id}", with: id)
+    }
+}
+
+public extension RouteTable {
+    /// 按端点登记：方法、路径、要不要令牌、请求体形状都跟着端点走 */
+    mutating func route(_ endpoint: Endpoint, handler: @escaping RouteTable.Handler) {
+        route(endpoint.method, endpoint.path, requiresToken: endpoint.requiresToken, body: endpoint.body, handler: handler)
     }
 }

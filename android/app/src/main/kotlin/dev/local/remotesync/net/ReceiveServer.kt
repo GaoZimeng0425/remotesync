@@ -1,13 +1,9 @@
 package dev.local.remotesync.net
 
 import dev.local.remotesync.data.Admission
-import dev.local.remotesync.data.AppPaths
-import dev.local.remotesync.data.ConnectionMode
-import dev.local.remotesync.data.LocalConfigSource
 import dev.local.remotesync.data.ProtocolError
+import dev.local.remotesync.data.TailscaleNetwork
 import dev.local.remotesync.data.Wire
-import dev.local.remotesync.data.newId
-import dev.local.remotesync.data.network
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -37,6 +33,7 @@ import kotlinx.io.transferFrom
 import java.io.File
 import java.io.IOException
 import java.net.BindException
+import java.util.UUID
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -58,16 +55,18 @@ sealed interface ServerState {
  * 请求体边到边写进临时文件，大文件不占内存。
  */
 class ReceiveServer(
-    private val config: LocalConfigSource,
+    /** 要监听的端口，每次启动时读 */
+    private val listenPort: () -> Int,
     private val routes: RouteTable,
-    private val paths: AppPaths,
+    /** 文件上传过程中写一半的地方，传完由处理器自己挪走 */
+    private val incomingDirectory: File,
     private val maxFileBytes: Long = 100L shl 30,
     private val idleTimeout: Duration = 60.seconds,
     private val discardLimit: Long = 16L shl 20,
     /** 没有请求在进行时连接最多留多久。停发的上传要等到这个时间点才真正断开 */
     private val connectionIdle: Duration = 30.seconds,
-    /** 本机此刻的网，准入按它判。生产里每次都读 SettingsStore，换了设置立刻生效，接收服务不用重启（SPEC §3.1） */
-    private val admission: () -> Admission = { ConnectionMode.Tailscale.network },
+    /** 本机此刻的网，准入按它判。生产里传读设置的闭包，换了设置立刻生效，接收服务不用重启（SPEC §3.1） */
+    private val admission: () -> Admission = { TailscaleNetwork },
 ) {
     private val lock = Mutex()
     private var engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
@@ -80,7 +79,7 @@ class ReceiveServer(
     /** 监听失败不抛，写进 [state] 给界面看 */
     suspend fun start() = lock.withLock {
         if (engine != null) return@withLock
-        val port = config.config.port
+        val port = listenPort()
         val server = runCatching { bind(port) }.recoverCatching { first ->
             // 只有「这台设备不支持双栈」才值得退回只收 IPv4；端口冲突、没权限直接报给用户
             if (isPortInUse(first) || isPermissionDenied(first)) throw first
@@ -186,7 +185,7 @@ class ReceiveServer(
     }
 
     private suspend fun saveUpload(body: ByteReadChannel, expectedLength: Long?): BodyResult {
-        val temporary = File(paths.incomingDirectory, "${newId()}.part")
+        val temporary = File(incomingDirectory, "${UUID.randomUUID()}.part")
         var keep = false
         var received = 0L
         try {

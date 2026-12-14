@@ -26,7 +26,7 @@ struct PeerChannelTests {
 
     @Test(arguments: cases)
     func theChannelFollowsTheRecordedAddress(host: String, addresses: [String]?, expected: PeerChannel?) {
-        #expect(NetPolicy.channel(host: host, addresses: addresses) == expected)
+        #expect(PeerChannel.of(host: host, addresses: addresses) == expected)
         let peer = Peer(name: "对端", host: host, port: 57_290, token: Tokens.generate(), addresses: addresses)
         #expect(peer.channel == expected)
     }

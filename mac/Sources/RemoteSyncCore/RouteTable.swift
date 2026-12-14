@@ -32,14 +32,7 @@ public struct RouteTable: Sendable {
         self.authorize = authorize
     }
 
-    /// 登记一个端点。同一个方法加路径登记了多次，后登记的盖掉先登记的 */
-    public mutating func route(
-        _ endpoint: Endpoint,
-        handler: @escaping Handler
-    ) {
-        route(endpoint.method, endpoint.path, requiresToken: endpoint.requiresToken, body: endpoint.body, handler: handler)
-    }
-
+    /// 登记一条路由。同一个方法加路径登记了多次，后登记的盖掉先登记的 */
     public mutating func route(
         _ method: String,
         _ path: String,
@@ -57,7 +50,7 @@ public struct RouteTable: Sendable {
     }
 
     /// 分派（SPEC §3.2、§3.5）：准入、令牌、分派、把拒绝翻成响应，都只在这里做一次 */
-    public func handle(_ request: HTTPRequest, admission: any Admission = ConnectionMode.tailscale.network) async -> HTTPResponse {
+    public func handle(_ request: HTTPRequest, admission: any Admission = TailscaleNetwork()) async -> HTTPResponse {
         guard let host = request.remoteHost, admission.admits(host) else {
             return .error(admission.rejection)
         }

@@ -187,8 +187,6 @@ public enum ConnectionMode: String, Codable, CaseIterable, Sendable, Hashable {
 }
 
 public struct LocalConfig: Codable, Sendable, Hashable {
-    public static let defaultPort = 57_290
-
     public var deviceName: String
     public var port: Int
     public var token: String
@@ -198,7 +196,7 @@ public struct LocalConfig: Codable, Sendable, Hashable {
 
     public init(
         deviceName: String,
-        port: Int = LocalConfig.defaultPort,
+        port: Int = Endpoint.defaultPort,
         token: String = Tokens.generate(),
         enterToSend: Bool = false,
         arrivalSoundAndBounce: Bool = true,

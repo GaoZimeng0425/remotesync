@@ -35,10 +35,10 @@ public final class HTTPServer: Sendable {
         public var discardLimit: Int64
 
         public init(
-            port: Int = LocalConfig.defaultPort,
+            port: Int = Endpoint.defaultPort,
             incomingDirectory: URL,
             bearer: BearerToken,
-            admission: @escaping @Sendable () -> any Admission = { ConnectionMode.tailscale.network },
+            admission: @escaping @Sendable () -> any Admission = { TailscaleNetwork() },
             maxTextBytes: Int = Endpoint.textLimit,
             maxFileBytes: Int64 = 100 << 30,
             idleTimeout: TimeAmount = .seconds(60),

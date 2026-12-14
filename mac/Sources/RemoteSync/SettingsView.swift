@@ -6,7 +6,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
 
     @State private var deviceName = ""
-    @State private var port: Int = LocalConfig.defaultPort
+    @State private var port: Int = Endpoint.defaultPort
     @State private var showsToken = false
     @State private var confirmsRegenerate = false
     @State private var launchAtLogin = false

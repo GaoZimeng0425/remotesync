@@ -1,10 +1,9 @@
 package dev.local.remotesync.net
 
 import dev.local.remotesync.data.Admission
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.Rejection
-import dev.local.remotesync.data.network
+import dev.local.remotesync.data.TailscaleNetwork
 import kotlinx.coroutines.CancellationException
 
 /** 处理器拿到的一定是过了关的请求：来源放行了，要令牌的验过令牌 */
@@ -66,7 +65,7 @@ class RouteTable private constructor(
     suspend fun accepts(token: String?): Boolean = authorize(token ?: "")
 
     /** 分派（SPEC §3.2、§3.5）：准入、令牌、分派、把拒绝翻成响应，都只在这里做一次 */
-    suspend fun handle(request: Request, admission: Admission = ConnectionMode.Tailscale.network): Response {
+    suspend fun handle(request: Request, admission: Admission = TailscaleNetwork): Response {
         val source = request.remoteAddress
         if (source == null || !admission.admits(source)) return Response.error(admission.rejection)
         val remote = Remote(source, request.headers["x-remotesync-from"])

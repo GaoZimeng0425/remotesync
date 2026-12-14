@@ -125,7 +125,7 @@ class Harness(deviceName: String = "接收方", messages: MemoryArchive = Memory
     ): ReceiveServer {
         // 端口默认传 0 由系统分配，免得和真实实例抢默认端口
         config.config = config.config.copy(port = port)
-        val started = ReceiveServer(config, receiver.routes, paths, maxFileBytes, idleTimeout, discardLimit, connectionIdle, admission)
+        val started = ReceiveServer({ config.config.port }, receiver.routes, paths.incomingDirectory, maxFileBytes, idleTimeout, discardLimit, connectionIdle, admission)
         started.start()
         started.port?.let { config.config = config.config.copy(port = it) }
         server = started
