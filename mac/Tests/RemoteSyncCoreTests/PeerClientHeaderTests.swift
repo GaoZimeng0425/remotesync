@@ -72,9 +72,9 @@ struct PeerClientHeaderTests {
         }
     }
 
-    /// 配对走的是静态的 request：那边从不加 X-RemoteSync-From，Authorization 也不带
+    /// 配对用的是不带任何头的客户端：X-RemoteSync-From 和 Authorization 都不带
     @Test func thePairRequestCarriesNoSenderTokenHeader() throws {
-        let request = try PeerClient.request(for: Peer(name: "x", host: "100.64.1.8", port: 1, token: ""), path: Endpoint.pair.path, timeout: nil)
+        let request = try PeerClient.pairingClient(host: "100.64.1.8", port: 1).request("POST", Endpoint.pair.path)
         #expect(request.value(forHTTPHeaderField: "X-RemoteSync-From") == nil)
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
     }

@@ -143,18 +143,11 @@ public struct Peer: Identifiable, Codable, Sendable, Hashable {
         self.createdAt = createdAt
     }
 
-    /// 主机名或端口写得非法时是 nil，调用方要当错误处理，不能强解包
-    public var baseURL: URL? {
-        URL(string: "http://\(Peer.bracketed(host)):\(port)")
-    }
-
     public var addressText: String { "\(host):\(port)" }
 
     /// IPv6 字面量进 URL 必须带方括号
     public static func bracketed(_ host: String) -> String {
-        let trimmed = host.trimmingCharacters(in: .whitespaces)
-        guard trimmed.contains(":"), !trimmed.hasPrefix("[") else { return trimmed }
-        return "[\(trimmed)]"
+        HTTPClient.bracketed(host)
     }
 }
 

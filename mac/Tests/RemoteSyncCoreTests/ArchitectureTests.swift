@@ -8,16 +8,16 @@ import Testing
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     /// 连接层的文件 */
-    private static let transport = ["HTTP", "HTTPServer", "RouteTable", "Endpoint", "Admission", "NetPolicy", "Tokens"]
+    private static let transport = ["HTTP", "HTTPServer", "HTTPClient", "RouteTable", "Endpoint", "Admission", "NetPolicy", "Tokens"]
 
     /// 连接层唯一许用的外部名字：线上的 JSON 配置、错误信封、错误码，和挑网的登记（它只许在 Admission 里，见下面一条） */
     private static let outsideAllowed = ["Wire", "ErrorResponse", "ProtocolError", "ConnectionMode"]
 
-    /// 一份源码：`RemoteSyncCore/HTTP` 这样的键和全文 */
+    /// 一份源码：`RemoteSyncCore/HTTP` 这样的键和只留代码的全文 */
     private static let sources: [(key: String, text: String)] = ["RemoteSyncCore", "RemoteSync"].flatMap { folder in
         let urls = (try? FileManager.default.contentsOfDirectory(at: mac.appending(path: "Sources/\(folder)"), includingPropertiesForKeys: nil)) ?? []
         return urls.filter { $0.pathExtension == "swift" }.map { url in
-            (key: "\(folder)/\(url.deletingPathExtension().lastPathComponent)", text: (try? String(contentsOf: url, encoding: .utf8)) ?? "")
+            (key: "\(folder)/\(url.deletingPathExtension().lastPathComponent)", text: code((try? String(contentsOf: url, encoding: .utf8)) ?? ""))
         }
     }
 
@@ -31,6 +31,123 @@ import Testing
 
     private static func mentions(_ text: String, _ name: String) -> Bool {
         text.range(of: "\\b\(name)\\b", options: .regularExpression) != nil
+    }
+
+    private enum Frame {
+        /// 一层字符串：开头带几个井号，是不是三个引号的多行写法 */
+        case string(hashes: Int, multiline: Bool)
+        /// 字符串插值里的表达式。括号合上就回到字符串 */
+        case interpolation(depth: Int)
+    }
+
+    /// 只留代码：注释和字符串的字面部分不算提到，插值里的表达式还算。
+    /// 引号怎么配对得从头扫一遍才知道：`"\(Peer.bracketed("x"))"` 里内层那个引号不是字符串的收尾 */
+    private static func code(_ text: String) -> String {
+        let source = Array(text)
+        var out: [Character] = []
+        var stack: [Frame] = []
+        var blockComments = 0
+        var index = 0
+
+        /// [index] 起是不是字符串的开头。是的话给出井号数和写法 */
+        func stringStart() -> (hashes: Int, multiline: Bool)? {
+            var end = index
+            while end < source.count, source[end] == "#" { end += 1 }
+            guard end < source.count, source[end] == "\"" else { return nil }
+            let multiline = end + 2 < source.count && source[end + 1] == "\"" && source[end + 2] == "\""
+            return (end - index, multiline)
+        }
+
+        while index < source.count {
+            let char = source[index]
+            let next = index + 1 < source.count ? source[index + 1] : " "
+            if blockComments > 0 {
+                if char == "/", next == "*" { blockComments += 1; index += 2 }
+                else if char == "*", next == "/" { blockComments -= 1; index += 2 }
+                else { index += 1 }
+                continue
+            }
+            if case let .string(hashes, multiline) = stack.last {
+                if char == "\\" {
+                    var end = index + 1
+                    while end < source.count, source[end] == "#" { end += 1 }
+                    if end - index - 1 == hashes, end < source.count, source[end] == "(" {
+                        stack.append(.interpolation(depth: 1))
+                        out.append("(")
+                        index = end + 1
+                    } else {
+                        index += 2 // 转义
+                    }
+                    continue
+                }
+                if char == "\"" {
+                    let end = index + (multiline ? 3 : 1)
+                    let quotesClosed = !multiline || (index + 2 < source.count && source[index + 1] == "\"" && source[index + 2] == "\"")
+                    let hashesClosed = (end ..< end + hashes).allSatisfy { $0 < source.count && source[$0] == "#" }
+                    if quotesClosed, hashesClosed {
+                        stack.removeLast()
+                        out.append(" ")
+                        index = end + hashes
+                    } else {
+                        index += 1
+                    }
+                    continue
+                }
+                index += 1 // 字面部分丢掉
+                continue
+            }
+            if case let .interpolation(depth) = stack.last {
+                if char == ")" {
+                    if depth == 1 { stack.removeLast() } else { stack[stack.count - 1] = .interpolation(depth: depth - 1) }
+                    out.append(char)
+                    index += 1
+                    continue
+                }
+                if char == "(" { stack[stack.count - 1] = .interpolation(depth: depth + 1) }
+            }
+            // 到这里是顶层代码，或者插值里的表达式
+            if let start = stringStart() {
+                stack.append(.string(hashes: start.hashes, multiline: start.multiline))
+                out.append(" ")
+                index += start.hashes + (start.multiline ? 3 : 1)
+            } else if char == "/", next == "/" {
+                while index < source.count, source[index] != "\n" { index += 1 }
+            } else if char == "/", next == "*" {
+                blockComments += 1
+                index += 2
+            } else {
+                out.append(char)
+                index += 1
+            }
+        }
+        return String(out)
+    }
+
+    /// 守卫数的是代码里的提到：字符串和注释里出现的名字不算，字符串插值里的表达式才算。
+    /// 起因是 Android 那边的 `Content-Type` 撞上了界面主题里的 `object Type`。和 Android 的 ArchitectureTest 是同一组用例 */
+    @Test func itCountsCodeNotStringsOrComments() {
+        let notCounted: [(source: String, name: String)] = [
+            (##"let header = "Content-Type""##, "Type"),
+            ("// 对端 Peer 的令牌", "Peer"),
+            ("/* 外层 /* Peer */ 还在注释里 */ let count = 1", "Peer"),
+            (##"let text = "\(take("Peer"))""##, "Peer"),
+        ]
+        for (source, name) in notCounted {
+            #expect(!Self.mentions(Self.code(source), name), Comment(rawValue: source))
+        }
+        // 字符串里的 `//` 不能把同一行后面的代码当注释吞掉；插值里再套字符串、块注释里有奇数个引号，配对也不能错位
+        let counted: [(source: String, name: String)] = [
+            (##"let address = "http://host/\(path)"; let other = "闲置""##, "other"),
+            (#"let peer = Peer(name: "名字", host: "host", port: 1, token: "token")"#, "Peer"),
+            (##"let text = "地址是 \(Peer.bracketed(host))""##, "Peer"),
+            (##"let text = "地址是 \(Peer.bracketed("host"))""##, "Peer"),
+            (##"let text = #"对端 \#(Peer.name)"#"##, "Peer"),
+            ("let text = \"\"\"\n对端 \\(Peer.name)\n\"\"\"", "Peer"),
+            ("/* 它说 \" */ let peer = Peer(name: \"a\", host: \"b\", port: 1, token: \"c\")", "Peer"),
+        ]
+        for (source, name) in counted {
+            #expect(Self.mentions(Self.code(source), name), Comment(rawValue: source))
+        }
     }
 
     /// 搬得走：连接层的文件提到的东西，要么是连接层自己的，要么是名单上的协议词汇 */

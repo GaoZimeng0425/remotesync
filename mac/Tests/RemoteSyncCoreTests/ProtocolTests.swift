@@ -193,7 +193,7 @@ import Testing
 
     @Test func invalidAddressIsAnErrorNotACrash() async throws {
         let broken = Peer(name: "x", host: "my mac", port: -5, token: "t")
-        #expect(broken.baseURL == nil)
+        #expect(HTTPClient.baseURL(host: "my mac", port: -5) == nil)
         await #expect(throws: SendFailure.self) { try await PeerClient(peer: broken, ownToken: { "" }).fetchInfo() }
         await #expect(throws: SendFailure.self) { try await PeerClient.pair(host: "my mac", port: 57_290, announcing: LocalConfig(deviceName: "甲")) }
     }

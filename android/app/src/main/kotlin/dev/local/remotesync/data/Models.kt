@@ -1,5 +1,6 @@
 package dev.local.remotesync.data
 
+import dev.local.remotesync.net.HTTPClient
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
@@ -105,10 +106,7 @@ data class Peer(
         fun normalized(host: String): String = host.trim().lowercase()
 
         /** IPv6 字面量进 URL 必须带方括号 */
-        fun bracketed(host: String): String {
-            val trimmed = host.trim()
-            return if (trimmed.contains(':') && !trimmed.startsWith("[")) "[$trimmed]" else trimmed
-        }
+        fun bracketed(host: String): String = HTTPClient.bracketed(host)
     }
 }
 
