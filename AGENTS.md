@@ -9,6 +9,7 @@ design/SPEC.md   需求、线协议、架构、设计规范的唯一事实源
 design/BACKLOG.md 还没做的功能清单，每项带现状、做法和来源，加新功能前先看这里
 mac/             Mac 端，SwiftPM，入口见 mac/AGENTS.md
 android/         Android 端，Gradle，入口见 android/AGENTS.md
+.github/workflows/ release.yml，改动进 main 后在 GitHub 上打 Release 包、做成 DMG，发到 Releases 上 tag 为 continuous 的那一条
 .agents/skills/  pstack skill 集合（来自 github.com/cursor/plugins 的 pstack 插件 v0.15.2，MIT）
 README.md        英文说明，默认版。README.zh-CN.md 是对应的中文版，两份内容对应，改一份要同步另一份
 ```

@@ -25,6 +25,10 @@
 
 ### Mac 端
 
+不想自己编也能装。改动一进 `main`，GitHub Actions 就打一个 DMG 发到 [Releases](https://github.com/GaoZimeng0425/remotesync/releases)，放在 tag 为 `continuous` 的那一条下面，每次合并都用新的替换。要求 macOS 15 及以上，Apple 芯片。应用是 ad-hoc 签名的，第一次打开会被系统拦下，到「系统设置」的「隐私与安全性」里点「仍要打开」，再开一次。
+
+自己编：
+
 ```sh
 zsh mac/build.sh --install
 ```

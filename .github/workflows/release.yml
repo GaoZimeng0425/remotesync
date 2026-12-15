@@ -1,0 +1,66 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 发布要建 release、传文件，其余步骤只读。
+permissions:
+  contents: write
+
+# 两次合并挤在一起时只留后一次，发出去的始终是 main 最新那一次的包。
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+
+      - name: Build
+        run: zsh mac/build.sh --release --dmg
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: RemoteSync-dmg
+          path: mac/build/RemoteSync-*.dmg
+          if-no-files-found: error
+
+      # 只有一个滚动更新的 release，tag 是 continuous，每次合并都用新包换掉旧的。
+      # 在分支上手动触发只构建和上传构件，不发布。
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' mac/Resources/Info.plist)"
+          dmg="mac/build/RemoteSync-$version.dmg"
+          tag=continuous
+          short="$(git rev-parse --short HEAD)"
+          subject="$(git log -1 --format=%s)"
+          commit_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
+          built="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          notes="$(mktemp)"
+          {
+            echo "Built automatically from the latest commit on \`main\`. The file is replaced on every merge."
+            echo
+            echo "- Commit: [$short]($commit_url) $subject"
+            echo "- Built: $built"
+            echo "- Requires macOS 15 or later on Apple silicon."
+            echo
+            echo "The app is ad-hoc signed, so macOS blocks the first launch. Open System Settings > Privacy & Security, click Open Anyway, then open it again."
+          } > "$notes"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release delete "$tag" --yes --cleanup-tag
+          fi
+          gh release create "$tag" "$dmg" --target "$GITHUB_SHA" --title "Continuous build ($version)" --notes-file "$notes" --latest

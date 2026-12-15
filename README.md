@@ -25,6 +25,10 @@ With Feilian, connect both devices to Feilian, then open Settings on each and se
 
 ### Mac
 
+You do not have to build it yourself. Every change that lands on `main` publishes a DMG to [Releases](https://github.com/GaoZimeng0425/remotesync/releases), under the release tagged `continuous`. The file is replaced on every merge. It needs macOS 15 or later on Apple silicon. The app is ad-hoc signed, so macOS blocks the first launch. Open System Settings > Privacy & Security, click Open Anyway, then open it again.
+
+To build it yourself:
+
 ```sh
 zsh mac/build.sh --install
 ```

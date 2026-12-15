@@ -59,6 +59,7 @@ Tests/RenderProbe/                界面离屏渲染探针（设了 REMOTESYNC_R
 Resources/Info.plist、AppIcon.icns
 build.sh                          构建并组包
 scripts/assemble-app.sh           把 SwiftPM 产物组进 .app
+scripts/make-dmg.sh               把组好的 .app 做成 DMG，镜像里带一个指向 /Applications 的快捷方式
 scripts/verify-app.sh             对真实应用做回归：接收端、到达提示条、给 AI 用的 MCP 入口
 scripts/mock-peer.py              假对端，记录收到的请求，用来验证发送与重试
 scripts/window-id.swift          列出某个应用的窗口编号，供截图用
@@ -74,6 +75,7 @@ cd mac && swift test                           # 单测，当前 477 个（Core 
 cd mac && REMOTESYNC_RENDER_DIR=/tmp/remotesync-render swift test --filter RenderProbe   # 界面离屏渲成 PNG，浅色深色各一张
 zsh mac/build.sh                               # Debug 组包，产物 mac/build/RemoteSync.app
 zsh mac/build.sh --release                     # Release 组包
+zsh mac/build.sh --release --dmg               # Release 组包再做成 DMG，产物 mac/build/RemoteSync-<版本>.dmg
 zsh mac/build.sh --release --install           # Release 构建并装进 /Applications，然后拉起
 zsh mac/scripts/verify-app.sh                  # 真实应用回归，43 项；屏幕锁着时跳过其中 3 项
 ```
@@ -83,6 +85,8 @@ zsh mac/scripts/verify-app.sh                  # 真实应用回归，43 项；�
 `verify-app.sh` 固定用 57290 端口，真实的应用开着时会直接报「监听的不是刚启动的应用」。先退出它，跑完再拉起。`--install` 最后一步是不带 `-g` 的 `open`，会把应用带到前台；用户在用别的应用时改成自己装，再 `open -g -a RemoteSync`。
 
 打 Release 包前看一眼剩余空间（`df -h /System/Volumes/Data`）。第一次打、或者链接参数变了之后，swift-nio 会在 Release 下从头编一遍，要几个 GB。2026-12-07 磁盘只剩 1GB 时编到一半把盘写满，连别的工具都起不来。
+
+改动进了 `main` 以后，`.github/workflows/release.yml` 在 GitHub 的 `xcode-27` 构建机（选 Xcode 27.2，和本机同一个版本）上跑 `zsh mac/build.sh --release --dmg`，把 DMG 发到 Releases 上 tag 为 `continuous` 的那一条，每次合并都用新的替换。本机的 Gatekeeper 检查是关着的，别的 Mac 上第一次打开被拦的那一步在这里验不了。
 
 每整跑一次都要退出用户正在用的应用，所以改了这个脚本之后别拿整跑当调试手段。先 `zsh -n` 查语法，再用一次失败运行留下的数据目录（脚本失败时会把目录留在 `/tmp/remotesync-verify.*`）对着里面的输出文件离线演练新加的检查，全对了再整跑。
 
