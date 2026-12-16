@@ -44,11 +44,10 @@ class SendKeyTest {
 class SettingsStoreEnterToSendTest {
 
     @Test
-    fun `回车发送的开关默认是关的，设成开以后新建的 SettingsStore 读出来还是开`() {
+    fun `回车发送的开关默认是开的，设成关以后新建的 SettingsStore 读出来还是关`() {
         val app = RuntimeEnvironment.getApplication() as Context
-        val store = SettingsStore(app)
-        assertFalse(store.enterToSend.value)
-        store.setEnterToSend(true)
         assertTrue(SettingsStore(app).enterToSend.value)
+        SettingsStore(app).setEnterToSend(false)
+        assertFalse(SettingsStore(app).enterToSend.value)
     }
 }

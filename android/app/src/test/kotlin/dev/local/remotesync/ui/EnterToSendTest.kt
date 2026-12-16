@@ -331,23 +331,23 @@ class EnterToSendTest {
             compose.onAllNodesWithText("回车发送").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("打开以后，回车就是发送，换行用 Shift+回车。外接键盘上 ⌘↵ 和 Ctrl+↵ 不用打开也能发送。").assertExists()
-        assertEquals(ToggleableState.Off, toggleState())
-
-        compose.onNodeWithText("回车发送").performScrollTo().performClick()
-        compose.waitUntil(5_000) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            compose.waitForIdle()
-            settings.enterToSend.value
-        }
         assertEquals(ToggleableState.On, toggleState())
 
-        compose.onNodeWithText("回车发送").performClick()
+        compose.onNodeWithText("回车发送").performScrollTo().performClick()
         compose.waitUntil(5_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             compose.waitForIdle()
             !settings.enterToSend.value
         }
         assertEquals(ToggleableState.Off, toggleState())
+
+        compose.onNodeWithText("回车发送").performClick()
+        compose.waitUntil(5_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            compose.waitForIdle()
+            settings.enterToSend.value
+        }
+        assertEquals(ToggleableState.On, toggleState())
     }
 
     private fun toggleState(): ToggleableState =

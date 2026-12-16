@@ -14,7 +14,7 @@ class SettingsStore(context: Context) : LocalConfigSource {
     private val preferences = this.context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val state = MutableStateFlow(load())
     private val screenshots = MutableStateFlow(preferences.getBoolean(KEY_SCREENSHOTS_ALLOWED, false))
-    private val enterToSendState = MutableStateFlow(preferences.getBoolean(KEY_ENTER_TO_SEND, false))
+    private val enterToSendState = MutableStateFlow(preferences.getBoolean(KEY_ENTER_TO_SEND, true))
     private val connectionModeState = MutableStateFlow(ConnectionMode.fromStored(preferences.getString(KEY_CONNECTION_MODE, null)))
 
     override val config: LocalConfig get() = state.value
@@ -24,7 +24,7 @@ class SettingsStore(context: Context) : LocalConfigSource {
     /** 「允许已配对的设备取这台设备的截图」，默认关 */
     val screenshotsAllowed: StateFlow<Boolean> = screenshots.asStateFlow()
 
-    /** 「回车发送」，默认关 */
+    /** 「回车发送」，默认开 */
     val enterToSend: StateFlow<Boolean> = enterToSendState.asStateFlow()
 
     /** 「连接方式」，默认 Tailscale（SPEC §5.5） */

@@ -183,7 +183,7 @@ public struct LocalConfig: Codable, Sendable, Hashable {
     public var deviceName: String
     public var port: Int
     public var token: String
-    public var enterToSend: Bool = false
+    public var enterToSend: Bool = true
     public var arrivalSoundAndBounce: Bool = true
     public var connectionMode: ConnectionMode = .tailscale
 
@@ -191,7 +191,7 @@ public struct LocalConfig: Codable, Sendable, Hashable {
         deviceName: String,
         port: Int = Endpoint.defaultPort,
         token: String = Tokens.generate(),
-        enterToSend: Bool = false,
+        enterToSend: Bool = true,
         arrivalSoundAndBounce: Bool = true,
         connectionMode: ConnectionMode = .tailscale
     ) {
@@ -209,7 +209,7 @@ public struct LocalConfig: Codable, Sendable, Hashable {
         deviceName = try container.decode(String.self, forKey: .deviceName)
         port = try container.decode(Int.self, forKey: .port)
         token = try container.decode(String.self, forKey: .token)
-        enterToSend = try container.decodeIfPresent(Bool.self, forKey: .enterToSend) ?? false
+        enterToSend = try container.decodeIfPresent(Bool.self, forKey: .enterToSend) ?? true
         arrivalSoundAndBounce = try container.decodeIfPresent(Bool.self, forKey: .arrivalSoundAndBounce) ?? true
         // 键不在、值不是字符串（比如写成了数字）、原始值不认识，都按 tailscale，
         // 不能让整份配置解不出来、把令牌换掉

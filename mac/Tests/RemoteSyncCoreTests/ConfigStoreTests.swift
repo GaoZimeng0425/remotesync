@@ -52,7 +52,7 @@ import Testing
         let json = #"{"deviceName":"麦Book","port":57290,"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#
         try Data(json.utf8).write(to: url)
         let store = ConfigStore(fileURL: url, fallbackDeviceName: "别的名字")
-        #expect(!store.config.enterToSend)
+        #expect(store.config.enterToSend)
         #expect(store.config.token == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         #expect(store.bearer.accepts("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
         let readBack = String(decoding: try Data(contentsOf: url), as: UTF8.self)
@@ -87,26 +87,27 @@ import Testing
         #"{"deviceName":"麦Book","port":57290,"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#.utf8
     )
 
-    @Test func missingEnterToSendDecodesAsOffAndKeepsTheToken() throws {
+    @Test func missingEnterToSendDecodesAsOnAndKeepsTheToken() throws {
         let config = try JSONDecoder().decode(LocalConfig.self, from: Self.legacyJSON)
-        #expect(!config.enterToSend)
+        #expect(config.enterToSend)
         #expect(config.token == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         #expect(config.deviceName == "麦Book")
         #expect(config.port == 57_290)
     }
 
+    /// 存成关的不会在重新读出来时变回默认的开
     @Test func enterToSendSurvivesACodingRoundTrip() throws {
         var config = LocalConfig(deviceName: "麦Book")
-        config.enterToSend = true
+        config.enterToSend = false
         let data = try JSONEncoder().encode(config)
         let decoded = try JSONDecoder().decode(LocalConfig.self, from: data)
-        #expect(decoded.enterToSend)
+        #expect(!decoded.enterToSend)
         let object = try JSONSerialization.jsonObject(with: data, options: []) as? [String: Any]
-        #expect(object?["enterToSend"] as? Bool == true)
+        #expect(object?["enterToSend"] as? Bool == false)
     }
 
-    @Test func memberwiseInitializerDefaultsEnterToSendToOff() {
-        #expect(!LocalConfig(deviceName: "麦Book").enterToSend)
+    @Test func memberwiseInitializerDefaultsEnterToSendToOn() {
+        #expect(LocalConfig(deviceName: "麦Book").enterToSend)
     }
 
     @Test func missingArrivalSoundAndBounceDecodesAsOnAndKeepsTheToken() throws {

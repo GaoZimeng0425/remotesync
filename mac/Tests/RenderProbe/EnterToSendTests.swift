@@ -79,8 +79,24 @@ import Testing
         #expect(model.draft(for: peer.id) == "")
     }
 
+    /// 新装的配置不动设置，回车就是发送
+    @Test func enterSendsRightAfterAFreshInstall() throws {
+        let (model, peer) = try makeModel()
+        #expect(model.enterToSend)
+        let window = try makeWindow(model: model, peerID: peer.id)
+        defer { window.orderOut(nil) }
+        model.observePasteShortcut()
+        model.setDraft("你好", for: peer.id)
+
+        NSApp.sendEvent(returnEvent(in: window))
+
+        #expect(sentTexts(of: model, peerID: peer.id) == ["你好"])
+        #expect(model.draft(for: peer.id) == "")
+    }
+
     @Test func enterIsLeftToTheFieldWhenTheToggleIsOff() throws {
         let (model, peer) = try makeModel()
+        #expect(model.setEnterToSend(false) == nil)
         let window = try makeWindow(model: model, peerID: peer.id)
         defer { window.orderOut(nil) }
         model.observePasteShortcut()
@@ -236,13 +252,13 @@ import Testing
 
     @Test func setEnterToSendPersistsToConfigFile() throws {
         let (model, _) = try makeModel()
-        #expect(model.setEnterToSend(true) == nil)
-        #expect(model.enterToSend)
-        let text = String(decoding: try Data(contentsOf: model.paths.configFile), as: UTF8.self)
-        let saved = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-        #expect(saved["enterToSend"] as? Bool == true)
-
         #expect(model.setEnterToSend(false) == nil)
         #expect(!model.enterToSend)
+        let text = String(decoding: try Data(contentsOf: model.paths.configFile), as: UTF8.self)
+        let saved = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        #expect(saved["enterToSend"] as? Bool == false)
+
+        #expect(model.setEnterToSend(true) == nil)
+        #expect(model.enterToSend)
     }
 }
