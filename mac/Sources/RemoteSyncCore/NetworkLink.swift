@@ -257,4 +257,12 @@ public extension ConnectionMode {
         case .feilian: FeilianLink(addresses: addresses, defaultInterface: defaultInterface, lastRound: lastRound)
         }
     }
+
+    /// 这种连接方式下的网。加一种网只要加一个实现 Admission 的类型，在这里登记；不放行时回的那句话也在这里给（SPEC §3.5）
+    var network: any Admission {
+        switch self {
+        case .tailscale: TailscaleNetwork(rejection: ProtocolError.forbiddenNetwork("只接受来自 Tailscale 网络的连接"))
+        case .feilian: FeilianNetwork(rejection: ProtocolError.forbiddenNetwork("只接受来自飞连或局域网的连接"))
+        }
+    }
 }

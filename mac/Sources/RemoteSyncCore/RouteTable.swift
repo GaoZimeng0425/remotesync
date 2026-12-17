@@ -53,7 +53,7 @@ public struct RouteTable: Sendable {
     }
 
     /// 分派（SPEC §3.2、§3.5）：准入、令牌、分派、把拒绝翻成响应，都只在这里做一次
-    public func handle(_ request: HTTPRequest, admission: any Admission = TailscaleNetwork()) async -> HTTPResponse {
+    public func handle(_ request: HTTPRequest, admission: any Admission) async -> HTTPResponse {
         guard let host = request.remoteHost, admission.admits(host) else {
             return .error(admission.rejection)
         }

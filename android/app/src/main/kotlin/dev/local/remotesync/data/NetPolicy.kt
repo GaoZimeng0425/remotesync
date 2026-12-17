@@ -48,10 +48,10 @@ object NetPolicy {
     fun isIPAddress(raw: String): Boolean = parse(raw) != null
 
     /** 本机网卡地址里属于 Tailscale 网段的（回环不算），设置页用它提示用户该填什么 */
-    fun isTailscaleAddress(host: String): Boolean = TailscaleNetwork.contains(host)
+    fun isTailscaleAddress(host: String): Boolean = lies(host, ::isTailscale)
 
     /** IPv4 私网网段（含 IPv4-mapped 写法）。飞连分给设备的虚拟地址落在公司自己选的私网里，同一个局域网也是这些网段 */
-    fun isPrivateIPv4(host: String): Boolean = FeilianNetwork.contains(host)
+    fun isPrivateIPv4(host: String): Boolean = lies(host, ::isPrivate)
 
     private fun dotted(bytes: ByteArray): String = bytes.joinToString(".") { (it.toInt() and 0xff).toString() }
 
@@ -203,6 +203,15 @@ object NetPolicy {
         val second = v4[1].toInt() and 0xff
         return first == 10 || (first == 172 && second in 16..31) || (first == 192 && second == 168)
     }
+
+    /** Tailscale 的网段：100.64.0.0/10 和 fd7a:115c:a1e0::/48 */
+    fun isTailscale(address: Address): Boolean = when (address) {
+        is Address.V4 -> isTailscaleV4(address.bytes)
+        is Address.V6 -> isTailscaleV6(address.bytes)
+    }
+
+    /** 私网 IPv4 的网段。纯 IPv6 不是私网，飞连只分 IPv4 地址 */
+    fun isPrivate(address: Address): Boolean = address is Address.V4 && isPrivateV4(address.bytes)
 
     /** fd7a:115c:a1e0::/48 */
     fun isTailscaleV6(v6: ByteArray): Boolean =

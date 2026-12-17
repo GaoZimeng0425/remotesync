@@ -10,8 +10,8 @@ import Testing
     /// 连接层的文件
     private static let transport = ["HTTP", "HTTPServer", "HTTPClient", "RouteTable", "Endpoint", "Admission", "NetPolicy", "Tokens"]
 
-    /// 连接层唯一许用的外部名字：错误码，和挑网的登记（它只许在 Admission 里，见下面一条）
-    private static let outsideAllowed = ["ProtocolError", "ConnectionMode"]
+    /// 连接层不许提任何外面的名字
+    private static let outsideAllowed: [String] = []
 
     /// 一份源码：`RemoteSyncCore/HTTP` 这样的键和只留代码的全文
     private static let sources: [(key: String, text: String)] = ["RemoteSyncCore", "RemoteSync"].flatMap { folder in
@@ -160,10 +160,11 @@ import Testing
         }
     }
 
-    /// 连接方式是设置里的东西：它的定义、挑网的登记、存它的地方和选它的界面，只许在这几处出现。
+    /// 连接方式是设置里的东西：它的定义、两个登记处（挑网的 `ConnectionMode.network` 和挑链路的 `.link`，都在 NetworkLink 里）、
+    /// 存它的地方和选它的界面，只许在这几处出现。
     /// AppModel 只是把设置转给设置页；渠道和连接方式同有 Tailscale、飞连两个值，所以渠道的枚举和画渠道图标的 Theme 也在里面
     private static let modeBelongsIn = [
-        "RemoteSyncCore/Admission", "RemoteSyncCore/Models", "RemoteSyncCore/NetworkLink", "RemoteSyncCore/PeerChannel", "RemoteSyncCore/Stores",
+        "RemoteSyncCore/Models", "RemoteSyncCore/NetworkLink", "RemoteSyncCore/PeerChannel", "RemoteSyncCore/Stores",
         "RemoteSync/AppModel", "RemoteSync/SettingsView", "RemoteSync/Theme",
     ]
 

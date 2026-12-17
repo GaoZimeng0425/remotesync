@@ -18,8 +18,8 @@ public enum PeerChannel: Equatable, Sendable {
     private static func of(_ raw: String) -> PeerChannel? {
         let name = raw.lowercased()
         if name.hasSuffix(".ts.net") || name.hasSuffix(".ts.net.") { return .tailscale }
-        if TailscaleNetwork().contains(raw) { return .tailscale }
-        if FeilianNetwork().contains(raw) { return .feilian }
+        if NetPolicy.isTailscaleAddress(raw) { return .tailscale }
+        if NetPolicy.isPrivateIPv4(raw) { return .feilian }
         return nil
     }
 }

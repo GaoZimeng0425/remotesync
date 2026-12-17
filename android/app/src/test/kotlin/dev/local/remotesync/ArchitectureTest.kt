@@ -26,8 +26,8 @@ class ArchitectureTest {
         "data/Tokens",
     )
 
-    /** 连接层唯一许用的外部名字：错误码，和挑网的登记（它只许在 Admission 里，见下面一条） */
-    private val outsideAllowed = listOf("ProtocolError", "ConnectionMode")
+    /** 连接层不许提任何外面的名字 */
+    private val outsideAllowed = emptyList<String>()
 
     /** 顶层声明的名字和声明它的文件。缩进的不算，嵌套类型跟着外层的名字走 */
     private val declared: List<Pair<String, String>> =
@@ -45,10 +45,11 @@ class ArchitectureTest {
         assertTrue(leaks.joinToString("\n"), leaks.isEmpty())
     }
 
-    /** 连接方式是设置里的东西：它的定义、挑网的登记、存它的地方和选它的界面，只许在这几处出现 */
+    /** 连接方式是设置里的东西：它的定义、两个登记处（挑网的 `ConnectionMode.network` 和挑链路的 `.link`，都在 NetworkLink 里）、
+     *  存它的地方和选它的界面，只许在这几处出现 */
     private val modeBelongsIn =
         listOf(
-            "data/ConnectionMode", "data/Admission", "data/NetworkLink", "data/SettingsStore",
+            "data/ConnectionMode", "data/NetworkLink", "data/SettingsStore",
             // 界面模型只是把设置里的连接方式转给设置页，自己不分叉
             "ui/AppViewModel", "ui/SettingsScreen",
         )

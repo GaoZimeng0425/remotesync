@@ -115,8 +115,27 @@ public enum NetPolicy {
         v4[0] == 10 || (v4[0] == 172 && (16 ... 31).contains(v4[1])) || (v4[0] == 192 && v4[1] == 168)
     }
 
+    /// Tailscale 的网段：100.64.0.0/10 和 fd7a:115c:a1e0::/48
+    static func isTailscale(_ address: Address) -> Bool {
+        switch address {
+        case .v4(let bytes): isTailscaleV4(bytes)
+        case .v6(let bytes): isTailscaleV6(bytes)
+        }
+    }
+
+    /// 私网 IPv4 的网段。纯 IPv6 不是私网，飞连只分 IPv4 地址
+    static func isPrivate(_ address: Address) -> Bool {
+        if case .v4(let bytes) = address { return isPrivateV4(bytes) }
+        return false
+    }
+
+    /// 一张地址在不在 Tailscale 网段里，回环不算；IPv4-mapped IPv6 按 IPv4 判
+    static func isTailscaleAddress(_ raw: String) -> Bool {
+        lies(raw, within: isTailscale)
+    }
+
     /// 一张地址是不是私网 IPv4；IPv4-mapped IPv6 按 IPv4 判，纯 IPv6 永远不是
     public static func isPrivateIPv4(_ raw: String) -> Bool {
-        FeilianNetwork().contains(raw)
+        lies(raw, within: isPrivate)
     }
 }

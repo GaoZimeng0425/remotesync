@@ -50,3 +50,10 @@ fun ConnectionMode.link(read: () -> LinkAddresses): NetworkLink = when (this) {
     ConnectionMode.Tailscale -> TailscaleLink(read)
     ConnectionMode.Feilian -> FeilianLink(read)
 }
+
+/** 这种连接方式下的网。加一种网只要加一个实现 Admission 的类型，在这里登记；不放行时回的那句话也在这里给（SPEC §3.5） */
+val ConnectionMode.network: Admission
+    get() = when (this) {
+        ConnectionMode.Tailscale -> TailscaleNetwork(ProtocolError.ForbiddenNetwork("只接受来自 Tailscale 网络的连接"))
+        ConnectionMode.Feilian -> FeilianNetwork(ProtocolError.ForbiddenNetwork("只接受来自飞连或局域网的连接"))
+    }

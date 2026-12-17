@@ -4,8 +4,16 @@ import Testing
 /// 准入按「网」问，不按连接方式问（SPEC §3.1、§4）
 @Suite struct AdmissionTests {
     @Test func eachNetworkRejectsInItsOwnWords() {
-        #expect(ConnectionMode.tailscale.network.rejection == .forbiddenNetwork("只接受来自 Tailscale 网络的连接"))
-        #expect(ConnectionMode.feilian.network.rejection == .forbiddenNetwork("只接受来自飞连或局域网的连接"))
+        let words: [ConnectionMode: String] = [
+            .tailscale: "只接受来自 Tailscale 网络的连接",
+            .feilian: "只接受来自飞连或局域网的连接",
+        ]
+        for (mode, sentence) in words {
+            let rejection = mode.network.rejection
+            #expect(rejection.message == sentence)
+            #expect(rejection.status == 403)
+            #expect(rejection.code == "forbidden_network")
+        }
     }
 
     /// 两档互斥：同一张地址最多只有一种网放行。回环两种都放行，不在这张表里

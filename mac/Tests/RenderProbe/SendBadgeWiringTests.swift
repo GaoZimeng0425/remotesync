@@ -57,7 +57,8 @@ import Testing
         let receiverMessages = MessageStore(fileURL: receiverRoot.messagesFile)
         let service = ReceiveService(config: config, peers: receiverPeers, messages: receiverMessages, paths: receiverRoot)
         let server = HTTPServer(
-            routes: service.routes, options: .init(port: 0, incomingDirectory: receiverRoot.incomingDirectory, bearer: config.bearer)
+            routes: service.routes,
+            options: .init(port: 0, incomingDirectory: receiverRoot.incomingDirectory, bearer: config.bearer, admission: { ConnectionMode.tailscale.network })
         )
         let port = try await server.start()
         // 接收端按来源地址认对端

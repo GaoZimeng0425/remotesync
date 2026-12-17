@@ -1,7 +1,6 @@
 package dev.local.remotesync.net
 
 import dev.local.remotesync.data.Admission
-import dev.local.remotesync.data.TailscaleNetwork
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -63,8 +62,8 @@ class ReceiveServer(
     private val discardLimit: Long = 16L shl 20,
     /** 没有请求在进行时连接最多留多久。停发的上传要等到这个时间点才真正断开 */
     private val connectionIdle: Duration = 30.seconds,
-    /** 本机此刻的网，准入按它判。生产里传读设置的闭包，换了设置立刻生效，接收服务不用重启（SPEC §3.1） */
-    private val admission: () -> Admission = { TailscaleNetwork },
+    /** 本机此刻的网，准入按它判。业务必须给：生产里传读设置的闭包，换了设置立刻生效，接收服务不用重启（SPEC §3.1） */
+    private val admission: () -> Admission,
 ) {
     private val lock = Mutex()
     private var engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
@@ -122,9 +121,9 @@ class ReceiveServer(
 
         val body = request.receiveChannel()
         // 来源不在准入网段：回 403 就完。剩下的请求体不能交给引擎丢，它丢起来没有上限
-        val network = admission()
-        if (!network.admits(probe.remoteAddress ?: "")) {
-            respond(Response.error(network.rejection))
+        val active = admission()
+        if (!active.admits(probe.remoteAddress ?: "")) {
+            respond(Response.error(active.rejection))
             discardLeftovers(body)
             return
         }

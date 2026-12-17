@@ -1,8 +1,10 @@
 package dev.local.remotesync
 
+import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
+import dev.local.remotesync.data.network
 import dev.local.remotesync.net.HTTPClient
 import dev.local.remotesync.net.ReceiveServer
 import dev.local.remotesync.net.Response
@@ -45,7 +47,7 @@ class HTTPClientTest {
                 Response.json(Wire.encode(Thing(seen)))
             }
         }.build()
-        val started = ReceiveServer({ 0 }, routes, File(root, "incoming").apply { mkdirs() })
+        val started = ReceiveServer({ 0 }, routes, File(root, "incoming").apply { mkdirs() }, admission = { ConnectionMode.Tailscale.network })
         started.start()
         server = started
         return HTTPClient(

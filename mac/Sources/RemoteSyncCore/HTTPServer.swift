@@ -25,7 +25,7 @@ public final class HTTPServer: Sendable {
         public var port: Int
         public var incomingDirectory: URL
         public var bearer: BearerToken
-        /// 此刻的网，准入按它判。换成读快照的闭包，改了设置立刻生效
+        /// 此刻的网，准入按它判。业务必须给，连接层不替它挑一种网
         public var admission: @Sendable () -> any Admission
         public var maxTextBytes: Int
         public var maxFileBytes: Int64
@@ -38,7 +38,7 @@ public final class HTTPServer: Sendable {
             port: Int = Endpoint.defaultPort,
             incomingDirectory: URL,
             bearer: BearerToken,
-            admission: @escaping @Sendable () -> any Admission = { TailscaleNetwork() },
+            admission: @escaping @Sendable () -> any Admission,
             maxTextBytes: Int = Endpoint.textLimit,
             maxFileBytes: Int64 = 100 << 30,
             idleTimeout: TimeAmount = .seconds(60),
