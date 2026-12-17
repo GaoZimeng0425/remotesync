@@ -19,7 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -60,8 +59,7 @@ class PeerClient(
         meta: FileMeta,
         file: File,
         progress: (sent: Long, total: Long) -> Unit = { _, _ -> },
-        onConnect: (HttpURLConnection) -> Unit = {},
-        cancelled: () -> Boolean = { false },
+        handle: UploadHandle? = null,
     ): Receipt = translated {
         val reply = client.upload(
             Endpoint.FILES.path,
@@ -70,8 +68,7 @@ class PeerClient(
             headers = mapOf(FileMeta.headerName to meta.headerValue),
             timeout = HTTPClient.uploadTimeout,
             progress = progress,
-            cancelled = cancelled,
-            onConnect = onConnect,
+            handle = handle,
         )
         HTTPClient.decode<Receipt>(reply.status, reply.body)
     }

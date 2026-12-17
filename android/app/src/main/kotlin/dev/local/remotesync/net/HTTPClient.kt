@@ -76,22 +76,20 @@ class HTTPClient(
         headers: Map<String, String> = emptyMap(),
         timeout: Duration = requestTimeout,
         progress: (sent: Long, total: Long) -> Unit = { _, _ -> },
-        cancelled: () -> Boolean = { false },
-        /** 连接建好了就交出去，外面才断得掉正在传的那一份 */
-        onConnect: (HttpURLConnection) -> Unit = {},
+        handle: UploadHandle? = null,
     ): Reply {
         val connection = open("POST", path, timeout, headers).apply {
             setRequestProperty("Content-Type", contentType)
             setFixedLengthStreamingMode(file.length())
         }
-        onConnect(connection)
+        handle?.install(connection)
         return exchange(connection) { output ->
             var sent = 0L
             val total = file.length().coerceAtLeast(1)
             file.inputStream().buffered(CHUNK).use { input ->
                 val buffer = ByteArray(CHUNK)
                 while (true) {
-                    if (cancelled()) throw IOException("上传已取消")
+                    if (handle?.isCancelled() == true) throw IOException("上传已取消")
                     val count = input.read(buffer)
                     if (count < 0) break
                     output.write(buffer, 0, count)
@@ -156,6 +154,30 @@ class HTTPClient(
         fun rejected(status: Int, body: ByteArray): Rejected {
             val error = runCatching { Wire.decode<ErrorResponse>(body) }.getOrNull()
             return Rejected(status, error?.error, error?.message)
+        }
+    }
+}
+
+/**
+ * 一次上传的把手：外面拿着它把上传停掉。和 Mac 的 UploadHandle 是同一个形状。
+ * 上传还没建起来就被人取消了，记下来，写循环一块都没写就停
+ */
+class UploadHandle {
+    private val lock = Any()
+    private var connection: HttpURLConnection? = null
+    private var cancelled = false
+
+    internal fun install(connection: HttpURLConnection) {
+        synchronized(lock) { this.connection = connection }
+    }
+
+    /** 连接还没连上时 disconnect() 不起作用，写循环每块写以前问这一次才停得下来 */
+    internal fun isCancelled(): Boolean = synchronized(lock) { cancelled }
+
+    fun cancel() {
+        synchronized(lock) {
+            cancelled = true
+            connection?.disconnect()
         }
     }
 }

@@ -34,7 +34,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -64,7 +63,7 @@ class Sender(
     val progress: StateFlow<Map<String, TransferSample>> = _progress.asStateFlow()
 
     /** 还在路上的文件上传的把手，取消发送按消息 ID 找到它停掉。deliver 查得到对端就先登记，取消才不会赶在登记以前扑空 */
-    private val uploads = ConcurrentHashMap<String, Upload>()
+    private val uploads = ConcurrentHashMap<String, UploadHandle>()
 
     /** 清理和拷贝共用 outgoing 目录，互相要隔离 */
     private val outgoingLock = Mutex()
@@ -171,7 +170,7 @@ class Sender(
             messages.update(message.copy(state = MessageState.FAILED, error = "对端已被移除"))
             return
         }
-        val upload = Upload()
+        val upload = UploadHandle()
         if (message.kind == MessageKind.FILE) uploads[message.id] = upload
         try {
             // 发送的协程入队时就启动了，消息被取消发送以后记录已经没了，不能照旧发出去
@@ -195,7 +194,7 @@ class Sender(
                         createdAt = message.createdAt,
                         modifiedAt = file.lastModified(),
                     )
-                    client.sendFile(meta, file, throttle(message.id), onConnect = upload::attach, cancelled = { upload.cancelled })
+                    client.sendFile(meta, file, throttle(message.id), handle = upload)
                 }
             }
             messages.update(message.copy(state = MessageState.DELIVERED))
@@ -221,25 +220,6 @@ class Sender(
         if (current.kind != MessageKind.FILE || !current.isOnTheWay) return
         MessageRemoval.remove(listOf(current), messages)
         uploads[message.id]?.cancel()
-    }
-
-    /** 一次上传的把手。取消可能赶在连接建起来以前，先记下，写循环每块问一次才停得下来：连接没连上时 disconnect() 不起作用 */
-    private class Upload {
-        @Volatile
-        var cancelled = false
-            private set
-
-        @Volatile
-        private var connection: HttpURLConnection? = null
-
-        fun attach(connection: HttpURLConnection) {
-            this.connection = connection
-        }
-
-        fun cancel() {
-            cancelled = true
-            connection?.disconnect()
-        }
     }
 
     /** X-RemoteSync-From 要带此刻的令牌，PeerClient 又不持有连接，每次新建没有代价 */

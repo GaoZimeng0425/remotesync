@@ -13,6 +13,7 @@ import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.net.PeerClient
 import dev.local.remotesync.net.Sender
+import dev.local.remotesync.net.UploadHandle
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -315,8 +316,11 @@ class CancelSendTest {
             val file = picked(sideB, 1)
             val meta = FileMeta(newId(), "file", "没发出去.bin", "application/octet-stream", file.length(), 1)
 
+            // 上传还没建起来就被人取消：把手记得住，写循环一块都没写就停
             val thrown = assertThrows(SendFailure.Unreachable::class.java) {
-                runBlocking { PeerClient(peerA, ownToken = sideB.config.config.token).sendFile(meta, file, cancelled = { true }) }
+                runBlocking {
+                    PeerClient(peerA, ownToken = sideB.config.config.token).sendFile(meta, file, handle = UploadHandle().apply { cancel() })
+                }
             }
 
             assertEquals("上传已取消", thrown.cause.message)
