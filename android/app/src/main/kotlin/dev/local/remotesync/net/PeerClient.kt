@@ -66,7 +66,6 @@ class PeerClient(
             file,
             "application/octet-stream",
             headers = mapOf(FileMeta.headerName to meta.headerValue),
-            timeout = HTTPClient.uploadTimeout,
             progress = progress,
             handle = handle,
         )

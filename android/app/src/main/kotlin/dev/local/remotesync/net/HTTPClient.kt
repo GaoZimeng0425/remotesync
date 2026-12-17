@@ -68,17 +68,16 @@ class HTTPClient(
         return exchange(connection, write)
     }
 
-    /** 带进度地上传一个文件，读回原始的应答，不是 2xx 也不抛 */
+    /** 带进度地上传一个文件，读回原始的应答，不是 2xx 也不抛。等应答最多等这个客户端的 readTimeout */
     suspend fun upload(
         path: String,
         file: File,
         contentType: String,
         headers: Map<String, String> = emptyMap(),
-        timeout: Duration = requestTimeout,
         progress: (sent: Long, total: Long) -> Unit = { _, _ -> },
         handle: UploadHandle? = null,
     ): Reply {
-        val connection = open("POST", path, timeout, headers).apply {
+        val connection = open("POST", path, requestTimeout, headers).apply {
             setRequestProperty("Content-Type", contentType)
             setFixedLengthStreamingMode(file.length())
         }
@@ -134,9 +133,6 @@ class HTTPClient(
 
         /** 两次收到数据之间的最长等待 */
         val requestTimeout = 30.seconds
-
-        /** 上传等应答最多等这么久，实际还要压到 readTimeout 以内 */
-        val uploadTimeout = 60.seconds
 
         /** IPv6 字面量进 URL 必须带方括号 */
         fun bracketed(host: String): String {
