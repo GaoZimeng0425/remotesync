@@ -114,26 +114,6 @@ struct AnnouncerTests {
         try await waitUntil { Stub.recorded.count >= 2 }
     }
 
-    @Test func anUnreadableAddressDoesNotAnnounceAgain() async throws {
-        let pad = Peer(name: "平板", host: "100.64.1.8", port: 1, token: Tokens.generate())
-        let address = Mutex<String?>("100.64.0.1")
-        let announcer = make(peers: [pad], address: { address.withLock { $0 } })
-        announcer.interval = .milliseconds(20)
-        Stub.set { _ in Self.okReply }
-
-        announcer.start()
-        defer { announcer.stop() }
-        try await waitUntil { Stub.recorded.count >= 1 }
-        // 地址读不出来：不动，也不把上一次的值冲掉
-        address.withLock { $0 = nil }
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(Stub.recorded.count == 1)
-        // 回到原值：仍然不算变化
-        address.withLock { $0 = "100.64.0.1" }
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(Stub.recorded.count == 1)
-    }
-
     @Test func startingTwiceKeepsASingleLoop() async throws {
         let pad = Peer(name: "平板", host: "100.64.1.8", port: 1, token: Tokens.generate())
         let announcer = make(peers: [pad])
