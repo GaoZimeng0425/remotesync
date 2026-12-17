@@ -28,7 +28,7 @@ public struct ConnectionDiagnosis: Equatable, Sendable {
         }
     }
 
-    /// 一步查出来的事。[verdict] 是这一步没过时结论里该说的那句；过了、只是提醒、没查是 nil */
+    /// 一步查出来的事。[verdict] 是这一步没过时结论里该说的那句；过了、只是提醒、没查是 nil
     public struct Finding: Equatable, Sendable {
         public let outcome: Outcome
         public let detail: String

@@ -3,7 +3,7 @@ import Testing
 @testable import RemoteSyncCore
 
 /// 两种链路各自的边界（SPEC §3.6、§5.1、§5.5）。和 Android 的 NetworkLinkTest 是同一组用例，
-/// 多出来的几条是 Mac 独有的事：读 tailscale status、设备发现、在线状态、打招呼、渠道图标的说明 */
+/// 多出来的几条是 Mac 独有的事：读 tailscale status、设备发现、在线状态、打招呼、渠道图标的说明
 @MainActor
 struct NetworkLinkTests {
     private struct Unreadable: Error {}
@@ -17,10 +17,10 @@ struct NetworkLinkTests {
         TailscaleStatus(selfDevice: mac, peers: [], backendState: "Running")
     }
 
-    /// 本机网卡上只有一张局域网私网地址，网卡也是默认网卡 */
+    /// 本机网卡上只有一张局域网私网地址，网卡也是默认网卡
     private static let lan = [InterfaceAddress(name: "en0", address: "192.168.58.204")]
 
-    /// 读出来永远是同一份状态的 Tailscale 链路。[known] 为真时，上一次读到的也是它 */
+    /// 读出来永远是同一份状态的 Tailscale 链路。[known] 为真时，上一次读到的也是它
     private static func tailscale(_ status: @escaping @Sendable () async throws -> TailscaleStatus?, known: Bool = false) -> any NetworkLink {
         if known { return TailscaleLink(read: status, lastKnown: { Self.status() }) }
         return TailscaleLink(read: status)
@@ -41,7 +41,7 @@ struct NetworkLinkTests {
         }
     }
 
-    /// 读不出本机的 tailscale status（没装、超时、抛错）就不下结论 */
+    /// 读不出本机的 tailscale status（没装、超时、抛错）就不下结论
     @Test func aTailscaleLinkThatCannotReadTheStatusKnowsNothing() async {
         #expect(await TailscaleLink(read: { nil }).trouble(reaching: "100.1.2.3") == nil)
         #expect(await TailscaleLink(read: { throw Unreadable() }).trouble(reaching: "100.1.2.3") == nil)
@@ -54,7 +54,7 @@ struct NetworkLinkTests {
         #expect(await some.trouble(reaching: "192.168.58.151") == nil)
     }
 
-    /// 配对码里放的主机和给人看的地址都问链路（SPEC §3.6）。Tailscale 两样不同：给人看的是名字，进二维码的是 IPv4 */
+    /// 配对码里放的主机和给人看的地址都问链路（SPEC §3.6）。Tailscale 两样不同：给人看的是名字，进二维码的是 IPv4
     @Test func ownAddressesFollowTheLink() async {
         let tailscale = Self.tailscale({ Self.status() }, known: true)
         #expect(await tailscale.ownAddress() == "100.119.43.15")
@@ -68,13 +68,13 @@ struct NetworkLinkTests {
         #expect(ConnectionMode.feilian.link(addresses: { [] }).pairHost == nil)
     }
 
-    /// 地址会变的网每一轮都打招呼，对端才跟得上（SPEC §4.3） */
+    /// 地址会变的网每一轮都打招呼，对端才跟得上（SPEC §4.3）
     @Test func onlyFeilianAnnouncesEveryRound() {
         #expect(TailscaleLink(read: { nil }).announcesEveryRound == false)
         #expect(ConnectionMode.feilian.link(addresses: { [] }).announcesEveryRound)
     }
 
-    /// 空设备列表那句，和「这台 Mac 在哪种网里」的叫法，跟链路走（SPEC §5.5） */
+    /// 空设备列表那句，和「这台 Mac 在哪种网里」的叫法，跟链路走（SPEC §5.5）
     @Test func theSentencesFollowTheLink() {
         let tailscale = TailscaleLink(read: { nil })
         #expect(tailscale.emptySentence == "添加一台 Tailscale 网络里的设备，就可以互发文字和文件。")
@@ -84,7 +84,7 @@ struct NetworkLinkTests {
         #expect(feilian.networkPhrase == "飞连或局域网")
     }
 
-    /// 添加设备页的几句跟链路走（SPEC §5.5）：飞连读不出设备列表，二维码直接展开，也不问 MagicDNS 名 */
+    /// 添加设备页的几句跟链路走（SPEC §5.5）：飞连读不出设备列表，二维码直接展开，也不问 MagicDNS 名
     @Test func theAddPeerSheetFollowsTheLink() {
         let tailscale = TailscaleLink(read: { nil })
         #expect(tailscale.discoversDevices)
@@ -106,7 +106,7 @@ struct NetworkLinkTests {
         #expect(feilian.qrUnavailable == "这台 Mac 现在没有可用于飞连的地址。请先连上飞连，或者连上一个局域网。")
     }
 
-    /// 渠道图标悬停的四句话（SPEC §5.5）：对端记的地址属于哪种网、这台 Mac 现在用哪种网，对得上和对不上各有一句 */
+    /// 渠道图标悬停的四句话（SPEC §5.5）：对端记的地址属于哪种网、这台 Mac 现在用哪种网，对得上和对不上各有一句
     @Test(arguments: ConnectionMode.allCases)
     func theChannelHelpNamesBothSides(mode: ConnectionMode) {
         let link = mode.link(tailscale: { nil }, addresses: { [] })
@@ -120,7 +120,7 @@ struct NetworkLinkTests {
         }
     }
 
-    /// 在线状态（SPEC §5.5）：Tailscale 看上一次读到的状态，飞连看打招呼的上一轮；都还没看到就是不知道 */
+    /// 在线状态（SPEC §5.5）：Tailscale 看上一次读到的状态，飞连看打招呼的上一轮；都还没看到就是不知道
     @Test func presenceComesFromWhatTheLinkLastLearned() {
         let pad = Peer(name: "平板", host: "100.109.120.118", port: 57_290, token: Tokens.generate())
         #expect(Self.tailscale({ Self.status() }, known: true).presence(of: pad) == .unknown)
@@ -133,7 +133,7 @@ struct NetworkLinkTests {
         #expect(ConnectionMode.feilian.link(addresses: { [] }).presence(of: pad) == .unknown)
     }
 
-    /// 设备发现（SPEC §1）：Tailscale 读得出设备列表，读不了时说该怎么办；飞连没有设备列表 */
+    /// 设备发现（SPEC §1）：Tailscale 读得出设备列表，读不了时说该怎么办；飞连没有设备列表
     @Test func onlyTailscaleHasADeviceList() async {
         switch await Self.tailscale({ Self.status() }).devices() {
         case .list(let status): #expect(status.selfDevice.hostName == "这台 Mac")
@@ -147,7 +147,7 @@ struct NetworkLinkTests {
         }
     }
 
-    /// 读不出设备列表时该说的那句；读得出、没有设备列表都是 nil */
+    /// 读不出设备列表时该说的那句；读得出、没有设备列表都是 nil
     private func unreadable(_ link: any NetworkLink) async -> String? {
         if case let .unreadable(message) = await link.devices() { return message }
         return nil

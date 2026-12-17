@@ -2,17 +2,17 @@ import Foundation
 import Synchronization
 
 /// 通用的 HTTP 客户端（SPEC §4）：带着对方的地址和每个请求都要带的头，发 JSON、读原始字节、带进度地上传文件。
-/// 它只认线上的错误信封，不认识 RemoteSync 的消息。和 Android 的 HTTPClient.kt 是同一组能力 */
+/// 它只认线上的错误信封，不认识 RemoteSync 的消息。和 Android 的 HTTPClient.kt 是同一组能力
 public struct HTTPClient: Sendable {
-    /// 对方的一发应答 */
+    /// 对方的一发应答
     public struct Reply: Sendable {
         public let status: Int
-        /// 对方回的不是 HTTP 应答时是 nil */
+        /// 对方回的不是 HTTP 应答时是 nil
         public let response: HTTPURLResponse?
         public let data: Data
     }
 
-    /// 对方回的不是 2xx。正文解得出错误信封时带着错误码和那句话，解不出只有状态码 */
+    /// 对方回的不是 2xx。正文解得出错误信封时带着错误码和那句话，解不出只有状态码
     public struct Rejected: Error, Sendable, Equatable {
         public let status: Int
         public let code: String?
@@ -20,17 +20,17 @@ public struct HTTPClient: Sendable {
     }
 
     public enum Failure: Error, Sendable, Equatable {
-        /// 对方的主机名或端口写得不合法，拼不出地址，请求没发出去 */
+        /// 对方的主机名或端口写得不合法，拼不出地址，请求没发出去
         case badAddress
     }
 
-    /// 对方在哪儿。每次发请求时现读，地址换了立刻跟上 */
+    /// 对方在哪儿。每次发请求时现读，地址换了立刻跟上
     private let baseURL: @Sendable () -> URL?
-    /// 每个请求都带的头。也是每次现读，令牌换了立刻跟上 */
+    /// 每个请求都带的头。也是每次现读，令牌换了立刻跟上
     private let headers: @Sendable () -> [String: String]
     private let session: URLSession
 
-    /// [session] 只在单测里换 */
+    /// [session] 只在单测里换
     public init(
         baseURL: @escaping @Sendable () -> URL?,
         headers: @escaping @Sendable () -> [String: String] = { [:] },
@@ -51,7 +51,7 @@ public struct HTTPClient: Sendable {
         return configuration
     }
 
-    /// 主机名加端口拼出的地址。IPv6 字面量带方括号，写得非法时是 nil */
+    /// 主机名加端口拼出的地址。IPv6 字面量带方括号，写得非法时是 nil
     public static func baseURL(host: String, port: Int) -> URL? {
         URL(string: "http://\(bracketed(host)):\(port)")
     }
@@ -81,7 +81,7 @@ public struct HTTPClient: Sendable {
         return Reply(status: http?.statusCode ?? 0, response: http, data: data)
     }
 
-    /// 发一个请求，2xx 的正文解成 [R]。不是 2xx 抛 Rejected */
+    /// 发一个请求，2xx 的正文解成 [R]。不是 2xx 抛 Rejected
     public func json<R: Decodable>(
         _ method: String,
         _ path: String,
@@ -94,14 +94,14 @@ public struct HTTPClient: Sendable {
         return try Self.decode(type, status: reply.status, data: reply.data)
     }
 
-    /// 发一个请求，读回原始的应答。不是 2xx 抛 Rejected。连不上、超时这类照系统抛的原样往上抛 */
+    /// 发一个请求，读回原始的应答。不是 2xx 抛 Rejected。连不上、超时这类照系统抛的原样往上抛
     public func data(_ method: String, _ path: String, body: Data? = nil, contentType: String? = nil, timeout: TimeInterval? = nil) async throws -> Reply {
         let reply = try await send(request(method, path, body: body, contentType: contentType, timeout: timeout))
         guard (200 ..< 300).contains(reply.status) else { throw Self.rejection(status: reply.status, data: reply.data) }
         return reply
     }
 
-    /// 带进度地上传一个文件，读回原始的应答，不是 2xx 也不抛 */
+    /// 带进度地上传一个文件，读回原始的应答，不是 2xx 也不抛
     public func upload(
         _ path: String,
         fileURL: URL,
@@ -117,7 +117,7 @@ public struct HTTPClient: Sendable {
         return try await UploadTask.run(request: request, fileURL: fileURL, session: session, progress: progress, handle: handle)
     }
 
-    /// 2xx 的正文解成 [R]，不是 2xx 抛 Rejected */
+    /// 2xx 的正文解成 [R]，不是 2xx 抛 Rejected
     public static func decode<R: Decodable>(_ type: R.Type, status: Int, data: Data) throws -> R {
         guard (200 ..< 300).contains(status) else { throw rejection(status: status, data: data) }
         return try Wire.decoder.decode(type, from: data)
@@ -128,13 +128,13 @@ public struct HTTPClient: Sendable {
         return Rejected(status: status, code: error?.error, message: error?.message)
     }
 
-    /// 不再用了要调一次，系统才会回收这个会话。用完即弃的客户端靠它，常驻的客户端不用管 */
+    /// 不再用了要调一次，系统才会回收这个会话。用完即弃的客户端靠它，常驻的客户端不用管
     public func finish() {
         session.finishTasksAndInvalidate()
     }
 }
 
-/// 一次上传的把手：外面拿着它把上传停掉。上传还没建起来就被人取消了，记下来，建起来立刻停 */
+/// 一次上传的把手：外面拿着它把上传停掉。上传还没建起来就被人取消了，记下来，建起来立刻停
 public final class UploadHandle: Sendable {
     // URLSessionTask 不是 Sendable，Mutex 的状态包一层才放得进它
     private struct Cell: @unchecked Sendable {
@@ -158,7 +158,7 @@ public final class UploadHandle: Sendable {
     }
 }
 
-/// 一次性上传：带进度回调的上传必须走 delegate 会话，async 便捷接口拿不到发送进度 */
+/// 一次性上传：带进度回调的上传必须走 delegate 会话，async 便捷接口拿不到发送进度
 private enum UploadTask {
     static func run(
         request: URLRequest,

@@ -108,7 +108,7 @@ final class AppModel {
     private weak var mainWindow: NSWindow?
 
     private var server: HTTPServer?
-    /// 链路的入口。初始化到一半时还不能把自己交给闭包，而 Sender 和取截图要在中途建，所以先把这个交给它们 */
+    /// 链路的入口。初始化到一半时还不能把自己交给闭包，而 Sender 和取截图要在中途建，所以先把这个交给它们
     private let entry = LinkEntry()
     @ObservationIgnored private var pasteShortcut: ObserverToken?
     private var started = false
@@ -172,10 +172,10 @@ final class AppModel {
     }
 
     /// 此刻的链路：本机的地址、对端的在线状态、发不出去和诊断时能确切知道的原因，都问它（SPEC §4「链路」）。
-    /// 它读的是设置里的连接方式，所以界面在 body 里问它，换了方式就会重画 */
+    /// 它读的是设置里的连接方式，所以界面在 body 里问它，换了方式就会重画
     var link: any NetworkLink { networkLink(for: config.config.connectionMode) }
 
-    /// 按 [mode] 挑链路。几个读取口都在主线程上，链路在别的线程上被问时跳回去读 */
+    /// 按 [mode] 挑链路。几个读取口都在主线程上，链路在别的线程上被问时跳回去读
     nonisolated private func networkLink(for mode: ConnectionMode) -> any NetworkLink {
         mode.link(
             tailscale: { [weak self] in try await self?.readTailscaleForNetworkLink() },
@@ -739,7 +739,7 @@ private final class ObserverToken: @unchecked Sendable {
     }
 }
 
-/// 先把入口交给 Sender 和取截图，AppModel 初始化完了再填上真的链路 */
+/// 先把入口交给 Sender 和取截图，AppModel 初始化完了再填上真的链路
 private final class LinkEntry: Sendable {
     private let entry: Mutex<@Sendable () -> any NetworkLink> = Mutex({ TailscaleLink() })
 

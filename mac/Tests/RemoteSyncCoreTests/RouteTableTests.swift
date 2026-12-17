@@ -4,7 +4,7 @@ import Testing
 @testable import RemoteSyncCore
 
 /// 连接层的路由表（SPEC §3.2、§3.5）：业务登记端点，准入、令牌、分派、把拒绝翻成响应都由它做。
-/// 和 Android 的 RouteTableTest 是同一组用例 */
+/// 和 Android 的 RouteTableTest 是同一组用例
 @Suite struct RouteTableTests {
     private static let rightToken = "对的令牌"
 
@@ -136,7 +136,7 @@ import Testing
         #expect(table.match(method: "POST", path: "/v1/pair") == nil)
     }
 
-    /// 方法、路径、要不要令牌、请求体长什么样，每个端点只有这一份（SPEC §3.2） */
+    /// 方法、路径、要不要令牌、请求体长什么样，每个端点只有这一份（SPEC §3.2）
     @Test func endpointsCarryTheirOwnRules() {
         let expected: [(Endpoint, String, String, Bool, RouteTable.BodyShape)] = [
             (.info, "GET", "/v1/info", true, .empty),

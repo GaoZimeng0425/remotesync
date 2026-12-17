@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RemoteSyncCore
 
-/// 连接没走通时说什么。能确切分清的才说，分不清的不猜。问的是链路（SPEC §5.1）：这里全是 Tailscale 的链路，它读本机的 tailscale status */
+/// 连接没走通时说什么。能确切分清的才说，分不清的不猜。问的是链路（SPEC §5.1）：这里全是 Tailscale 的链路，它读本机的 tailscale status
 @MainActor
 struct FailureTextTests {
     private static let generic = "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
@@ -27,7 +27,7 @@ struct FailureTextTests {
         )
     }
 
-    /// 每次都读出同一份 [status] 的 Tailscale 链路 */
+    /// 每次都读出同一份 [status] 的 Tailscale 链路
     private static func link(_ backend: String?, peers: [TailscaleDevice] = [pad]) -> any NetworkLink {
         TailscaleLink(read: { status(backend, peers: peers) })
     }
@@ -90,7 +90,7 @@ struct FailureTextTests {
         #expect(await FailureText.describe(URLError(.timedOut), host: "100.1.2.3", link: Self.link(nil)) == Self.generic)
     }
 
-    /// 对方明确拒绝的失败不说连接的事，也不去问链路：本机的 Tailscale 状态不改变说法 */
+    /// 对方明确拒绝的失败不说连接的事，也不去问链路：本机的 Tailscale 状态不改变说法
     @Test func aRejectionIsDescribedWithoutAskingTheLink() async {
         let asked = Box(0)
         let link = TailscaleLink(read: {
@@ -127,7 +127,7 @@ struct FailureTextTests {
 }
 
 /// 飞连方式下能确切分清的只剩两种（SPEC §5.1）：本机一张私网地址都没有、对方的名字解析不了。
-/// 其余照旧说「无法连接到对方设备…」，网络名跟链路走，不问 tailscale status */
+/// 其余照旧说「无法连接到对方设备…」，网络名跟链路走，不问 tailscale status
 @MainActor
 @Suite struct FeilianFailureTextTests {
     private static let notConnected = "这台设备没有连上飞连。请先连上飞连再重试"
@@ -138,7 +138,7 @@ struct FailureTextTests {
     private let lookup = URLError(.cannotFindHost)
     private let addresses = [InterfaceAddress(name: "utun5", address: "192.168.58.204")]
 
-    /// 本机网卡读出来是定死的 [addresses] 的飞连链路 */
+    /// 本机网卡读出来是定死的 [addresses] 的飞连链路
     private static func link(_ addresses: [InterfaceAddress]) -> any NetworkLink {
         ConnectionMode.feilian.link(addresses: { addresses })
     }

@@ -245,7 +245,7 @@ import Testing
         await model.diagnose(peer)
 
         // 页面一出现，它自己的 .task 会再查一遍，等这一遍查完再拍
-        let picture = try await render(
+        _ = try await render(
             DiagnosisSheet(peer: peer).environment(model), name: "diagnosis_sheet.png",
             until: { !model.isDiagnosing && model.diagnosis != nil }
         )

@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 
 /// 对端 RemoteSync 的九个端点（SPEC §3.2）。连接怎么发是 HTTPClient 的事，这里只管每个端点的消息，
-/// 和把连接层的「被拒了」翻成 RemoteSync 自己的失败 */
+/// 和把连接层的「被拒了」翻成 RemoteSync 自己的失败
 public struct PeerClient: Sendable {
     public let peer: Peer
     /// 这台设备此刻的令牌，进请求头 `X-RemoteSync-From` 让对方认出自己（SPEC §3.1）。
@@ -10,7 +10,7 @@ public struct PeerClient: Sendable {
     public let ownToken: @Sendable () -> String
     private let client: HTTPClient
 
-    /// [session] 只在单测里换 */
+    /// [session] 只在单测里换
     public init(peer: Peer, ownToken: @escaping @Sendable () -> String, session: URLSession? = nil) {
         self.peer = peer
         self.ownToken = ownToken
@@ -67,13 +67,13 @@ public struct PeerClient: Sendable {
         }
     }
 
-    /// 对方最近的截图，最新的在前（SPEC §3.4，只有 Android 提供） */
+    /// 对方最近的截图，最新的在前（SPEC §3.4，只有 Android 提供）
     public func screenshots() async throws -> [Screenshot] {
         let page: ScreenshotPage = try await translated { try await client.json("GET", Endpoint.screenshotList.path, as: ScreenshotPage.self) }
         return page.items
     }
 
-    /// 最长边不超过 512 的 JPEG。对方回的不是图片时按读不出来算 */
+    /// 最长边不超过 512 的 JPEG。对方回的不是图片时按读不出来算
     public func screenshotThumbnail(id: String) async throws -> Data {
         let reply = try await translated { try await client.data("GET", Endpoint.screenshotThumbnail.path(id: id)) }
         guard reply.response?.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("image/jpeg") == true else {
@@ -82,13 +82,13 @@ public struct PeerClient: Sendable {
         return reply.data
     }
 
-    /// 叫对方把这张截图发过来。文件按普通的文件消息送到，消息 ID 在应答里 */
+    /// 叫对方把这张截图发过来。文件按普通的文件消息送到，消息 ID 在应答里
     public func fetchScreenshot(id: String) async throws -> UUID {
         let reply: FetchResponse = try await translated { try await client.json("POST", Endpoint.screenshotFetch.path(id: id), body: Data(), as: FetchResponse.self) }
         return reply.id
     }
 
-    /// 向对方发起配对：把自己的名称、端口、令牌交过去，对方同意后回它的 */
+    /// 向对方发起配对：把自己的名称、端口、令牌交过去，对方同意后回它的
     public static func pair(host: String, port: Int, announcing config: LocalConfig) async throws -> PairResponse {
         let client = pairingClient(host: host, port: port)
         defer { client.finish() }
@@ -98,12 +98,12 @@ public struct PeerClient: Sendable {
         }
     }
 
-    /// internal 是给单测看的：配对那一发不带 X-RemoteSync-From，就由这里担保 */
+    /// internal 是给单测看的：配对那一发不带 X-RemoteSync-From，就由这里担保
     static func pairingClient(host: String, port: Int) -> HTTPClient {
         HTTPClient(baseURL: { HTTPClient.baseURL(host: host, port: port) })
     }
 
-    /// 发起配对。对方同意后这边存下对端，返回存下的那条。回的端口或令牌不完整时抛 incompleteReply，不入库 */
+    /// 发起配对。对方同意后这边存下对端，返回存下的那条。回的端口或令牌不完整时抛 incompleteReply，不入库
     @MainActor
     public static func initiate(
         host rawHost: String,
@@ -141,7 +141,7 @@ public struct PeerClient: Sendable {
     }
 
     /// 连接层只说得出「地址不合法」和「被拒了」，在这里翻成 RemoteSync 自己的失败。
-    /// 连不上、超时这类照原样往上抛，说法由 FailureText 现读 */
+    /// 连不上、超时这类照原样往上抛，说法由 FailureText 现读
     private static func translated<T>(host: String, port: Int, _ request: () async throws -> T) async throws -> T {
         do {
             return try await request()

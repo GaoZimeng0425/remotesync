@@ -303,17 +303,17 @@ private final class ConnectionHandler: ChannelInboundHandler {
         } else {
             request.body = body
         }
-            let routes = routes
-            let options = options
-            let failure = failure
-            let version = head.version
-            Task {
-                let response: HTTPResponse
-                if let failure {
-                    response = .error(failure)
-                } else {
-                    response = await routes.handle(request, admission: options.admission())
-                }
+        let routes = routes
+        let options = options
+        let failure = failure
+        let version = head.version
+        Task {
+            let response: HTTPResponse
+            if let failure {
+                response = .error(failure)
+            } else {
+                response = await routes.handle(request, admission: options.admission())
+            }
             // 接收方正常收尾会自己把文件挪走；没挪走的（被拒、出错）在这里清掉
             if let temporaryURL { try? FileManager.default.removeItem(at: temporaryURL) }
             // Channel 的写是线程安全的：任何线程都能提交，由事件循环按序发出

@@ -1,74 +1,74 @@
 import Foundation
 
 /// 这台设备在当前这种网上的情况。两种网各管各的，调用方只问它，不按连接方式分叉（SPEC §3.6、§5.1、§5.5）。
-/// 和 Android 的 NetworkLink.kt 同名同义；Android 读不到 tailscale status，没有设备发现、诊断和在线状态 */
+/// 和 Android 的 NetworkLink.kt 同名同义；Android 读不到 tailscale status，没有设备发现、诊断和在线状态
 public protocol NetworkLink: Sendable {
-    /// 网络名夹在中文句子里的写法：Tailscale 前后带空格，飞连不带 */
+    /// 网络名夹在中文句子里的写法：Tailscale 前后带空格，飞连不带
     var inlineName: String { get }
 
     /// 连不上 [host] 时能确切知道的原因：本机这种网没连上，或者对端在这种网络上确切不在线。
-    /// 分不清是 nil，调用方照旧说连不上和超时，不猜 */
+    /// 分不清是 nil，调用方照旧说连不上和超时，不猜
     func trouble(reaching host: String?) async -> String?
 
     /// 诊断的前两步（SPEC §5.5「设备连接诊断」）：本机在这种网络上连没连上，对端在这种网络上查不查得到。
-    /// Tailscale 的状态只读一次，所以两步一起给 */
+    /// Tailscale 的状态只读一次，所以两步一起给
     func localSteps(for peer: Peer) async -> [ConnectionDiagnosis.Finding]
 
-    /// 设备发现（SPEC §1）读不读得出设备列表。读不了时带上该怎么办的那句 */
+    /// 设备发现（SPEC §1）读不读得出设备列表。读不了时带上该怎么办的那句
     func devices() async -> DeviceList
 
-    /// 这台设备在这种网络上可以对外报的地址，打招呼时现读（SPEC §3.6）。没有可用地址是 nil */
+    /// 这台设备在这种网络上可以对外报的地址，打招呼时现读（SPEC §3.6）。没有可用地址是 nil
     func ownAddress() async -> String?
 
-    /// 地址会变的网每一轮都打招呼，对端才跟得上（SPEC §4.3） */
+    /// 地址会变的网每一轮都打招呼，对端才跟得上（SPEC §4.3）
     var announcesEveryRound: Bool { get }
 
-    /// 这种链路是哪种渠道。渠道图标的说明拿它和对端记的地址比 */
+    /// 这种链路是哪种渠道。渠道图标的说明拿它和对端记的地址比
     var channel: PeerChannel { get }
 
-    /// 一台设备都没有时那句（SPEC §5.5） */
+    /// 一台设备都没有时那句（SPEC §5.5）
     var emptySentence: String { get }
 
-    /// 「这台 Mac 在 … 里的地址」里对这种网的叫法 */
+    /// 「这台 Mac 在 … 里的地址」里对这种网的叫法
     var networkPhrase: String { get }
 
     // 下面三样只看上一次读到的，不等任何东西，给界面和配对码用，所以只在主线程上问
 
-    /// 配对二维码里放的主机（SPEC §3.6）。没有可用地址是 nil */
+    /// 配对二维码里放的主机（SPEC §3.6）。没有可用地址是 nil
     @MainActor var pairHost: String? { get }
 
-    /// 给人看的本机地址。没有是 nil */
+    /// 给人看的本机地址。没有是 nil
     @MainActor var shownAddress: String? { get }
 
-    /// 对端在这种网络上在线不在线（SPEC §5.5）。还没看到过是 .unknown */
+    /// 对端在这种网络上在线不在线（SPEC §5.5）。还没看到过是 .unknown
     @MainActor func presence(of peer: Peer) -> PeerPresence
 
-    /// 这种网读不读得出设备列表（SPEC §1）。读不出的网，添加设备页只有二维码和手填 */
+    /// 这种网读不读得出设备列表（SPEC §1）。读不出的网，添加设备页只有二维码和手填
     var discoversDevices: Bool { get }
 
-    /// 添加设备页开头的那句。二维码已经展开时 [showsQR] 为真 */
+    /// 添加设备页开头的那句。二维码已经展开时 [showsQR] 为真
     func intro(showsQR: Bool) -> String
 
-    /// 添加设备页手填地址那一栏的占位文字 */
+    /// 添加设备页手填地址那一栏的占位文字
     var addressPlaceholder: String { get }
 
-    /// 添加设备页二维码旁边的一句 */
+    /// 添加设备页二维码旁边的一句
     var qrCaption: String { get }
 
-    /// 添加设备页显示不了二维码时那句：这种网络上本机没有可用地址 */
+    /// 添加设备页显示不了二维码时那句：这种网络上本机没有可用地址
     var qrUnavailable: String { get }
 }
 
-/// 设备发现（SPEC §1）读出来的东西 */
+/// 设备发现（SPEC §1）读出来的东西
 public enum DeviceList: Sendable {
     case list(TailscaleStatus)
-    /// 这种网没有设备列表可读 */
+    /// 这种网没有设备列表可读
     case none
     case unreadable(message: String)
 }
 
 public extension NetworkLink {
-    /// 渠道图标悬停的那一句（SPEC §5.5）。对端记的地址属于哪种网、这台 Mac 现在用哪种网，对得上和对不上各有一句 */
+    /// 渠道图标悬停的那一句（SPEC §5.5）。对端记的地址属于哪种网、这台 Mac 现在用哪种网，对得上和对不上各有一句
     func help(for channel: PeerChannel) -> String {
         switch (channel, self.channel) {
         case (.feilian, .feilian): "走飞连：这台设备记的地址是飞连给的私网地址。"
@@ -79,12 +79,12 @@ public extension NetworkLink {
     }
 }
 
-/// Tailscale 的链路。能确切知道的事都来自本机的 tailscale status，它读起来贵，所以分现读和看上一次读到的两种问法 */
+/// Tailscale 的链路。能确切知道的事都来自本机的 tailscale status，它读起来贵，所以分现读和看上一次读到的两种问法
 public struct TailscaleLink: NetworkLink {
-    /// 现读本机的 tailscale status。读的过程出错就抛；测试里传定死的 */
+    /// 现读本机的 tailscale status。读的过程出错就抛；测试里传定死的
     let read: @Sendable () async throws -> TailscaleStatus?
 
-    /// 上一次读到的状态，应用每 30 秒和回到前台时更新。只看它不等，给配对码和状态点用；测试里传定死的 */
+    /// 上一次读到的状态，应用每 30 秒和回到前台时更新。只看它不等，给配对码和状态点用；测试里传定死的
     let lastKnown: @MainActor () -> TailscaleStatus?
 
     public init(
@@ -174,19 +174,19 @@ public struct TailscaleLink: NetworkLink {
         return [.init(outcome: .ok, detail: "已连上"), peerStep]
     }
 
-    /// 进配对码的是本机的 IPv4：对方扫了要能直接连 */
+    /// 进配对码的是本机的 IPv4：对方扫了要能直接连
     private static func pairHost(of status: TailscaleStatus?) -> String? {
         status?.selfDevice.addresses.first { NetPolicy.isIPAddress($0) && !$0.contains(":") }
     }
 }
 
-/// 飞连的链路。读不到飞连自己的状态，只看本机网卡；对端在不在线只有打招呼知道 */
+/// 飞连的链路。读不到飞连自己的状态，只看本机网卡；对端在不在线只有打招呼知道
 public struct FeilianLink: NetworkLink {
-    /// 读本机的网卡。只在主线程上问 */
+    /// 读本机的网卡。只在主线程上问
     let addresses: @MainActor () -> [InterfaceAddress]
     let defaultInterface: @MainActor () -> String?
 
-    /// 打招呼上一轮每台对端通没通（SPEC §5.5） */
+    /// 打招呼上一轮每台对端通没通（SPEC §5.5）
     let lastRound: @MainActor () -> [UUID: PeerPresence]
 
     public init(
@@ -236,7 +236,7 @@ public struct FeilianLink: NetworkLink {
         return [.init(outcome: .ok, detail: "已连上"), .init(outcome: .skipped, detail: "飞连上查不到对方在不在线")]
     }
 
-    /// 一张私网地址都没有，就是没连上飞连 */
+    /// 一张私网地址都没有，就是没连上飞连
     private func hasPrivateAddress() async -> Bool {
         await MainActor.run { LocalAddresses.hasPrivate(addresses()) }
     }
@@ -244,7 +244,7 @@ public struct FeilianLink: NetworkLink {
 
 public extension ConnectionMode {
     /// 这种连接方式下的链路。Tailscale 用 [tailscale] 现读状态、[lastKnown] 看上一次读到的；飞连用 [addresses] 和
-    /// [defaultInterface] 读网卡、[lastRound] 看打招呼的上一轮。默认真读系统，测试里传定死的 */
+    /// [defaultInterface] 读网卡、[lastRound] 看打招呼的上一轮。默认真读系统，测试里传定死的
     func link(
         tailscale: @escaping @Sendable () async throws -> TailscaleStatus? = { try await TailscaleStatus.current() },
         lastKnown: @escaping @MainActor () -> TailscaleStatus? = { nil },

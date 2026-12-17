@@ -67,7 +67,7 @@ public enum SendFailure: Error, Sendable, Hashable {
 
 public enum FailureText {
     /// 把任意错误翻成一句给用户看的话。[host] 是对端记的地址，[link] 是本机此刻的链路。
-    /// 连接层面没走通时问链路一句：本机这种网没连上、对端在 Tailscale 上确切不在线，它确切知道才说（SPEC §5.1） */
+    /// 连接层面没走通时问链路一句：本机这种网没连上、对端在 Tailscale 上确切不在线，它确切知道才说（SPEC §5.1）
     public static func describe(_ error: any Error, host: String? = nil, link: any NetworkLink = TailscaleLink()) async -> String {
         switch error {
         case let failure as SendFailure:
@@ -82,7 +82,7 @@ public enum FailureText {
         }
     }
 
-    /// 对方怎么回的、自己这边哪里没做完，失败原因里带着的那一句 */
+    /// 对方怎么回的、自己这边哪里没做完，失败原因里带着的那一句
     private static func detail(_ failure: SendFailure) -> String {
         switch failure {
         case let .rejected(_, code, message):
@@ -102,7 +102,7 @@ public enum FailureText {
         }
     }
 
-    /// 连接层面没走通。链路确切知道的原因优先；其余能确切分清的只有对方的名字解析不了，别的不猜 */
+    /// 连接层面没走通。链路确切知道的原因优先；其余能确切分清的只有对方的名字解析不了，别的不猜
     private static func transport(_ code: Int, fallback: String, host: String?, link: any NetworkLink, trouble: String?) -> String {
         if let trouble { return trouble }
         switch code {

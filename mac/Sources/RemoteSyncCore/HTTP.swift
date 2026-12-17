@@ -71,7 +71,7 @@ public struct HTTPResponse: Sendable {
     }
 }
 
-/// 处理器抛出的、要按状态码回给对方的拒绝（SPEC §3.5）。连接层只认这一个，错误码由业务定义 */
+/// 处理器抛出的、要按状态码回给对方的拒绝（SPEC §3.5）。连接层只认这一个，错误码由业务定义
 public protocol HTTPRejection: Error, Sendable {
     var status: Int { get }
     var code: String { get }

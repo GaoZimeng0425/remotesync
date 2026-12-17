@@ -43,7 +43,7 @@ import Testing
         Peer(name: "平板", host: host, port: 57_290, token: Tokens.generate())
     }
 
-    /// Tailscale 的链路，读出来是定死的一份状态 */
+    /// Tailscale 的链路，读出来是定死的一份状态
     private func link(_ read: @escaping @Sendable () async throws -> TailscaleStatus? = { try Self.status() }) -> any NetworkLink {
         TailscaleLink(read: read)
     }
@@ -268,7 +268,7 @@ import Testing
         Diagnoser.Probes(lookup: lookup, connect: connect)
     }
 
-    /// 飞连的链路，本机网卡读出来是定死的 [addresses] */
+    /// 飞连的链路，本机网卡读出来是定死的 [addresses]
     private func link(_ addresses: [InterfaceAddress]) -> any NetworkLink {
         ConnectionMode.feilian.link(addresses: { addresses })
     }

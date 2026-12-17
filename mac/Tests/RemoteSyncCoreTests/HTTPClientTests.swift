@@ -4,7 +4,7 @@ import Testing
 @testable import RemoteSyncCore
 
 /// 通用的 HTTP 客户端对着通用的接收端（SPEC §4）：中间只有请求、应答和线上的错误信封，没有任何 RemoteSync 的业务。
-/// 和 Android 的 HTTPClientTest 是同一组用例 */
+/// 和 Android 的 HTTPClientTest 是同一组用例
 @MainActor
 struct HTTPClientTests {
     private struct Thing: Codable, Equatable, Sendable {
@@ -13,7 +13,7 @@ struct HTTPClientTests {
 
     private nonisolated static let token = Tokens.generate()
 
-    /// 只登记三条业务无关的路由：回一个 JSON 的、回 403 的、收一个文件的 */
+    /// 只登记三条业务无关的路由：回一个 JSON 的、回 403 的、收一个文件的
     private func serving() async throws -> (client: HTTPClient, stop: () async -> Void) {
         var routes = RouteTable(authorize: { _ in true })
         routes.route("GET", "/v1/things", requiresToken: false) { _, _ in .json(Thing(id: "7")) }
@@ -43,7 +43,7 @@ struct HTTPClientTests {
         #expect(try await client.json("GET", "/v1/things", as: Thing.self) == Thing(id: "7"))
     }
 
-    /// 对方回的不是 2xx：状态码和错误信封里的错误码、那句话原样带走 */
+    /// 对方回的不是 2xx：状态码和错误信封里的错误码、那句话原样带走
     @Test func aRejectionCarriesTheStatusAndTheEnvelope() async throws {
         let (client, stop) = try await serving()
         defer { Task { await stop() } }
@@ -55,14 +55,14 @@ struct HTTPClientTests {
         }
     }
 
-    /// 正文不是错误信封时只剩状态码 */
+    /// 正文不是错误信封时只剩状态码
     @Test func aRejectionWithoutAnEnvelopeKeepsOnlyTheStatus() {
         #expect(throws: HTTPClient.Rejected(status: 502, code: nil, message: nil)) {
             try HTTPClient.decode(Thing.self, status: 502, data: Data("<html>bad gateway</html>".utf8))
         }
     }
 
-    /// 地址拼不出来（主机里有空格这类）时说清是地址的事；IPv6 字面量要带方括号 */
+    /// 地址拼不出来（主机里有空格这类）时说清是地址的事；IPv6 字面量要带方括号
     @Test func anAddressThatCannotBeBuiltIsReportedAsSuch() async {
         let client = HTTPClient(baseURL: { HTTPClient.baseURL(host: "bad host", port: 1) })
         await #expect(throws: HTTPClient.Failure.badAddress) {
@@ -71,7 +71,7 @@ struct HTTPClientTests {
         #expect(HTTPClient.baseURL(host: "fe80::1", port: 57_290) == URL(string: "http://[fe80::1]:57290"))
     }
 
-    /// 上传带着每个请求都有的头，文件原样到对方，进度一路报到了头 */
+    /// 上传带着每个请求都有的头，文件原样到对方，进度一路报到了头
     @Test func anUploadSendsTheFileAndReportsProgress() async throws {
         let (client, stop) = try await serving()
         defer { Task { await stop() } }

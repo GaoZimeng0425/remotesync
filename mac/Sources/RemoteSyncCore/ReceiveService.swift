@@ -41,7 +41,7 @@ public final class ReceiveService {
     }
 
     /// 这台设备提供的端点（SPEC §3.2）。服务器收请求体和分派都看它，处理器都跳回主线程干活。
-    /// 处理器拿着服务，服务不存表：拿着表的人不用另外记着持有服务，也不会互相引用 */
+    /// 处理器拿着服务，服务不存表：拿着表的人不用另外记着持有服务，也不会互相引用
     public var routes: RouteTable {
         var table = RouteTable(authorize: { [config] token in
             await Tokens.constantTimeEquals(Tokens.normalize(token), config.config.token)
@@ -69,7 +69,7 @@ public final class ReceiveService {
         { request, remote in try await handle(self, request, remote) }
     }
 
-    /// 小请求体的解码（SPEC §3.4）：缺了回 400，超过上限回 413，解不出来回 400 */
+    /// 小请求体的解码（SPEC §3.4）：缺了回 400，超过上限回 413，解不出来回 400
     private func decodeBody<T: Decodable>(_ type: T.Type, from request: HTTPRequest) throws -> T {
         guard let body = request.body else { throw ProtocolError.badRequest("缺少请求内容") }
         guard body.count <= Endpoint.textLimit else { throw ProtocolError.tooLarge }
