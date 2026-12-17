@@ -2,7 +2,6 @@ package dev.local.remotesync.net
 
 import dev.local.remotesync.data.Admission
 import dev.local.remotesync.data.ProtocolError
-import dev.local.remotesync.data.Rejection
 import dev.local.remotesync.data.TailscaleNetwork
 import kotlinx.coroutines.CancellationException
 

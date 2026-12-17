@@ -1,7 +1,6 @@
 package dev.local.remotesync
 
 import dev.local.remotesync.data.ConnectionMode
-import dev.local.remotesync.data.ErrorResponse
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.InfoResponse
 import dev.local.remotesync.data.Message
@@ -19,10 +18,11 @@ import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.data.network
+import dev.local.remotesync.net.Endpoint
+import dev.local.remotesync.net.ErrorResponse
 import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.Request
 import dev.local.remotesync.net.Response
-import dev.local.remotesync.net.Endpoint
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch

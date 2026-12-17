@@ -1,11 +1,11 @@
 package dev.local.remotesync
 
 import dev.local.remotesync.data.ConnectionMode
-import dev.local.remotesync.data.ErrorResponse
 import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.network
 import dev.local.remotesync.net.Endpoint
+import dev.local.remotesync.net.ErrorResponse
 import dev.local.remotesync.net.Remote
 import dev.local.remotesync.net.Request
 import dev.local.remotesync.net.Response

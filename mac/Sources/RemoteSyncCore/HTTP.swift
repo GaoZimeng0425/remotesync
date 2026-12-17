@@ -1,5 +1,39 @@
 import Foundation
 
+/// 收发 JSON 用的编解码（SPEC §3.3）：键按字母排序，业务的消息也用这一套
+public enum JSON {
+    public static let contentType = "application/json; charset=utf-8"
+
+    public static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
+
+    public static var decoder: JSONDecoder {
+        JSONDecoder()
+    }
+
+    public static func encode<T: Encodable>(_ value: T) throws -> Data {
+        try encoder.encode(value)
+    }
+
+    public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        try decoder.decode(type, from: data)
+    }
+}
+
+/// 线上的错误信封（SPEC §3.5）：一个稳定的错误码和一句给对方用户看的话
+public struct ErrorResponse: Codable, Sendable, Hashable {
+    public var error: String
+    public var message: String
+
+    public init(error: String, message: String) {
+        self.error = error
+        self.message = message
+    }
+}
+
 public struct RemoteHost: Sendable, Hashable {
     public var address: String
     /// 请求头 `X-RemoteSync-From`，发送方自己的令牌；没带是 nil（SPEC §3.1）
@@ -58,10 +92,10 @@ public struct HTTPResponse: Sendable {
     }
 
     public static func json<T: Encodable>(_ value: T, status: Int = 200) -> HTTPResponse {
-        let data = (try? Wire.encoder.encode(value)) ?? Data()
+        let data = (try? JSON.encoder.encode(value)) ?? Data()
         return HTTPResponse(
             status: status,
-            headers: ["content-type": Wire.contentType, "content-length": String(data.count)],
+            headers: ["content-type": JSON.contentType, "content-length": String(data.count)],
             body: data
         )
     }

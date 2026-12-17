@@ -147,16 +147,6 @@ public struct Receipt: Codable, Sendable, Hashable {
     }
 }
 
-public struct ErrorResponse: Codable, Sendable, Hashable {
-    public var error: String
-    public var message: String
-
-    public init(error: String, message: String) {
-        self.error = error
-        self.message = message
-    }
-}
-
 /// 对方媒体库里的一张截图（SPEC §3.2 与 §3.4，只有 Android 提供）
 public struct Screenshot: Codable, Sendable, Hashable, Identifiable {
     public let id: String
@@ -198,24 +188,23 @@ public struct FetchResponse: Codable, Sendable, Hashable {
     }
 }
 
+/// 业务消息用的编解码。和连接层是同一套（SPEC §3.3），这里只是业务这边的叫法
 public enum Wire {
-    public static let contentType = "application/json; charset=utf-8"
+    public static let contentType = JSON.contentType
 
     public static var encoder: JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        return encoder
+        JSON.encoder
     }
 
     public static var decoder: JSONDecoder {
-        JSONDecoder()
+        JSON.decoder
     }
 
     public static func encode<T: Encodable>(_ value: T) throws -> Data {
-        try encoder.encode(value)
+        try JSON.encode(value)
     }
 
     public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
-        try decoder.decode(type, from: data)
+        try JSON.decode(type, from: data)
     }
 }

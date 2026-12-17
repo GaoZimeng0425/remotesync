@@ -3,7 +3,6 @@ package dev.local.remotesync.net
 import dev.local.remotesync.data.Admission
 import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.TailscaleNetwork
-import dev.local.remotesync.data.Wire
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -279,6 +278,6 @@ class ReceiveServer(
 
     companion object {
         private const val CHUNK = 64 * 1024
-        private val jsonType = ContentType.parse(Wire.contentType)
+        private val jsonType = ContentType.parse(JSON.contentType)
     }
 }

@@ -10,7 +10,6 @@ import dev.local.remotesync.data.MessageState
 import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.PairResponse
 import dev.local.remotesync.data.Peer
-import dev.local.remotesync.data.ErrorResponse
 import dev.local.remotesync.data.Receipt
 import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.NetworkLink
@@ -18,6 +17,7 @@ import dev.local.remotesync.data.TailscaleLink
 import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
+import dev.local.remotesync.net.ErrorResponse
 import dev.local.remotesync.net.PeerClient
 import dev.local.remotesync.net.Endpoint
 import dev.local.remotesync.net.Sender

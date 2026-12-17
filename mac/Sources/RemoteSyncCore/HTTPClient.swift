@@ -120,11 +120,11 @@ public struct HTTPClient: Sendable {
     /// 2xx 的正文解成 [R]，不是 2xx 抛 Rejected
     public static func decode<R: Decodable>(_ type: R.Type, status: Int, data: Data) throws -> R {
         guard (200 ..< 300).contains(status) else { throw rejection(status: status, data: data) }
-        return try Wire.decoder.decode(type, from: data)
+        return try JSON.decoder.decode(type, from: data)
     }
 
     private static func rejection(status: Int, data: Data) -> Rejected {
-        let error = try? Wire.decoder.decode(ErrorResponse.self, from: data)
+        let error = try? JSON.decoder.decode(ErrorResponse.self, from: data)
         return Rejected(status: status, code: error?.error, message: error?.message)
     }
 

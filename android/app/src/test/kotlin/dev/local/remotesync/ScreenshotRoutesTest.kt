@@ -1,11 +1,11 @@
 package dev.local.remotesync
 
-import dev.local.remotesync.data.ErrorResponse
 import dev.local.remotesync.data.FetchResponse
 import dev.local.remotesync.data.Screenshot
 import dev.local.remotesync.data.ScreenshotPage
 import dev.local.remotesync.data.ScreenshotSource
 import dev.local.remotesync.data.Wire
+import dev.local.remotesync.net.ErrorResponse
 import dev.local.remotesync.net.Request
 import dev.local.remotesync.net.Response
 import dev.local.remotesync.net.Endpoint

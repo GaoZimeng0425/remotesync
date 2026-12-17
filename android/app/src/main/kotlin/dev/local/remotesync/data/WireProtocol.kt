@@ -1,10 +1,9 @@
 package dev.local.remotesync.data
 
+import dev.local.remotesync.net.JSON
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.util.Base64
 
 /** 线上 DTO。字段名必须与 Mac 端 WireProtocol.swift 逐字一致，时间一律是 Unix 毫秒（SPEC §3.3）。 */
@@ -91,12 +90,6 @@ data class Receipt(
     val receivedAt: Long,
 )
 
-@Serializable
-data class ErrorResponse(
-    val error: String,
-    val message: String,
-)
-
 /** [id] 是媒体库里这一行的编号，十进制数字串 */
 @Serializable
 data class Screenshot(
@@ -116,16 +109,13 @@ data class ScreenshotPage(val items: List<Screenshot>)
 @Serializable
 data class FetchResponse(val id: String)
 
+/** 业务消息用的编解码。和连接层是同一套（SPEC §3.3），这里只是业务这边的叫法 */
 object Wire {
-    const val contentType = "application/json; charset=utf-8"
+    const val contentType = JSON.contentType
 
-    val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    val json = JSON.json
 
-    inline fun <reified T> encode(value: T): ByteArray = json.encodeToString(value).toByteArray(Charsets.UTF_8)
+    inline fun <reified T> encode(value: T): ByteArray = JSON.encode(value)
 
-    /** 解不出目标类型时抛 [SerializationException]，由调用方翻成 bad_request */
-    inline fun <reified T> decode(bytes: ByteArray): T = json.decodeFromString(bytes.decodeToString())
+    inline fun <reified T> decode(bytes: ByteArray): T = JSON.decode(bytes)
 }

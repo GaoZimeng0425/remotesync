@@ -10,8 +10,8 @@ import Testing
     /// 连接层的文件
     private static let transport = ["HTTP", "HTTPServer", "HTTPClient", "RouteTable", "Endpoint", "Admission", "NetPolicy", "Tokens"]
 
-    /// 连接层唯一许用的外部名字：线上的 JSON 配置、错误信封、错误码，和挑网的登记（它只许在 Admission 里，见下面一条）
-    private static let outsideAllowed = ["Wire", "ErrorResponse", "ProtocolError", "ConnectionMode"]
+    /// 连接层唯一许用的外部名字：错误码，和挑网的登记（它只许在 Admission 里，见下面一条）
+    private static let outsideAllowed = ["ProtocolError", "ConnectionMode"]
 
     /// 一份源码：`RemoteSyncCore/HTTP` 这样的键和只留代码的全文
     private static let sources: [(key: String, text: String)] = ["RemoteSyncCore", "RemoteSync"].flatMap { folder in

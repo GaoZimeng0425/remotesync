@@ -1,7 +1,5 @@
 package dev.local.remotesync.net
 
-import dev.local.remotesync.data.ErrorResponse
-import dev.local.remotesync.data.Wire
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -143,12 +141,12 @@ class HTTPClient(
         /** 2xx 的正文解成 T，不是 2xx 抛 Rejected */
         inline fun <reified T> decode(status: Int, body: ByteArray): T {
             if (status !in 200..299) throw rejected(status, body)
-            return Wire.decode(body)
+            return JSON.decode(body)
         }
 
         /** 正文解不出错误信封时只有状态码 */
         fun rejected(status: Int, body: ByteArray): Rejected {
-            val error = runCatching { Wire.decode<ErrorResponse>(body) }.getOrNull()
+            val error = runCatching { JSON.decode<ErrorResponse>(body) }.getOrNull()
             return Rejected(status, error?.error, error?.message)
         }
     }

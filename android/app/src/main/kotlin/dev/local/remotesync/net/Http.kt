@@ -1,8 +1,9 @@
 package dev.local.remotesync.net
 
-import dev.local.remotesync.data.ErrorResponse
-import dev.local.remotesync.data.Rejection
-import dev.local.remotesync.data.Wire
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 
 /** 连接层解析好的一个请求：小体积的带 body，文件上传带临时文件 */
@@ -28,14 +29,40 @@ class Request(
 /** 敲门的人：来源地址，和它在 `X-RemoteSync-From` 里自报的令牌。没带头是 null（SPEC §3.1） */
 class Remote(val address: String, val senderToken: String?)
 
+/** 处理器抛出的、要按状态码回给对方的拒绝（SPEC §3.5）。连接层只认这一个，错误码由业务定义 */
+interface Rejection {
+    val status: Int
+    val code: String
+    val message: String
+}
+
+/** 线上的错误信封（SPEC §3.5）：一个稳定的错误码和一句给对方用户看的话 */
+@Serializable
+data class ErrorResponse(val error: String, val message: String)
+
+/** 收发 JSON 用的编解码（SPEC §3.3）。解的时候只认自己要的键，业务的消息也用这一套 */
+object JSON {
+    const val contentType = "application/json; charset=utf-8"
+
+    val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    inline fun <reified T> encode(value: T): ByteArray = json.encodeToString(value).toByteArray(Charsets.UTF_8)
+
+    /** 解不出目标类型时抛 [SerializationException]，照原样往上抛 */
+    inline fun <reified T> decode(bytes: ByteArray): T = json.decodeFromString(bytes.decodeToString())
+}
+
 class Response(val status: Int, val headers: Map<String, String>, val body: ByteArray) {
     companion object {
         fun json(bytes: ByteArray, status: Int = 200) = Response(
             status = status,
-            headers = mapOf("content-type" to Wire.contentType, "content-length" to bytes.size.toString()),
+            headers = mapOf("content-type" to JSON.contentType, "content-length" to bytes.size.toString()),
             body = bytes,
         )
 
-        fun error(error: Rejection) = json(Wire.encode(ErrorResponse(error.code, error.message)), error.status)
+        fun error(error: Rejection) = json(JSON.encode(ErrorResponse(error.code, error.message)), error.status)
     }
 }

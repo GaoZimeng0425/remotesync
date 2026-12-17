@@ -1,15 +1,9 @@
 package dev.local.remotesync.data
 
+import dev.local.remotesync.net.Rejection
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-
-/** 处理器抛出的、要按状态码回给对方的拒绝（SPEC §3.5）。连接层只认这一个，错误码由业务定义 */
-interface Rejection {
-    val status: Int
-    val code: String
-    val message: String
-}
 
 /**
  * 接收方按协议返回的错误：每个都对应一个 HTTP 状态码和一个稳定的错误码（SPEC §3.5）。

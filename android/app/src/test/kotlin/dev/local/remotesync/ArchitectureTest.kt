@@ -26,8 +26,8 @@ class ArchitectureTest {
         "data/Tokens",
     )
 
-    /** 连接层唯一许用的外部名字：线上的 JSON 配置、错误信封、错误码，和挑网的登记（它只许在 Admission 里，见下面一条） */
-    private val outsideAllowed = listOf("Wire", "ErrorResponse", "ProtocolError", "Rejection", "ConnectionMode")
+    /** 连接层唯一许用的外部名字：错误码，和挑网的登记（它只许在 Admission 里，见下面一条） */
+    private val outsideAllowed = listOf("ProtocolError", "ConnectionMode")
 
     /** 顶层声明的名字和声明它的文件。缩进的不算，嵌套类型跟着外层的名字走 */
     private val declared: List<Pair<String, String>> =
