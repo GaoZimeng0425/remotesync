@@ -26,10 +26,13 @@ public struct RouteTable: Sendable {
 
     /// 分派前验令牌用的。请求头阶段那一次由服务器自己验
     let authorize: @Sendable (String) async -> Bool
+    /// 连接层自己会回的那几种拒绝，由业务给
+    let failures: HTTPRejections
     public private(set) var routes: [Route] = []
 
-    public init(authorize: @escaping @Sendable (String) async -> Bool) {
+    public init(authorize: @escaping @Sendable (String) async -> Bool, failures: HTTPRejections) {
         self.authorize = authorize
+        self.failures = failures
     }
 
     /// 登记一条路由。同一个方法加路径登记了多次，后登记的盖掉先登记的
@@ -55,16 +58,16 @@ public struct RouteTable: Sendable {
             return .error(admission.rejection)
         }
         let remote = RemoteHost(address: host, senderToken: request.headers["x-remotesync-from"].map(Tokens.normalize))
-        guard let route = match(method: request.method, path: request.path) else { return .error(ProtocolError.notFound) }
+        guard let route = match(method: request.method, path: request.path) else { return .error(failures.notFound) }
         do {
             if route.requiresToken {
-                guard let token = request.bearerToken, await authorize(token) else { throw ProtocolError.unauthorized }
+                guard let token = request.bearerToken, await authorize(token) else { throw failures.unauthorized }
             }
             return try await route.handler(request, remote)
         } catch let rejection as any HTTPRejection {
             return .error(rejection)
         } catch {
-            return .error(ProtocolError.internalError("处理请求时出错"))
+            return .error(failures.internalError("处理请求时出错"))
         }
     }
 }

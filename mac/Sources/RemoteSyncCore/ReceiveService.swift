@@ -43,9 +43,12 @@ public final class ReceiveService {
     /// 这台设备提供的端点（SPEC §3.2）。服务器收请求体和分派都看它，处理器都跳回主线程干活。
     /// 处理器拿着服务，服务不存表：拿着表的人不用另外记着持有服务，也不会互相引用
     public var routes: RouteTable {
-        var table = RouteTable(authorize: { [config] token in
-            await Tokens.constantTimeEquals(Tokens.normalize(token), config.config.token)
-        })
+        var table = RouteTable(
+            authorize: { [config] token in
+                await Tokens.constantTimeEquals(Tokens.normalize(token), config.config.token)
+            },
+            failures: ProtocolError.rejections
+        )
         table.route(Endpoint.info, handler: serve { service, _, remote in
             .json(try await service.info(from: remote))
         })

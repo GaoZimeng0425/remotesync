@@ -1,7 +1,6 @@
 package dev.local.remotesync.net
 
 import dev.local.remotesync.data.Admission
-import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.TailscaleNetwork
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -131,7 +130,7 @@ class ReceiveServer(
         }
         // 文件上传在请求头阶段验令牌：不过就回 401，请求体照收但丢弃，一个字节都不落盘
         if (isUpload && !routes.accepts(probe.bearerToken)) {
-            respond(Response.error(ProtocolError.Unauthorized))
+            respond(Response.error(routes.failures.unauthorized))
             discardLeftovers(body)
             return
         }
@@ -146,7 +145,7 @@ class ReceiveServer(
                     }
                     is BodyResult.Bytes -> Request(method, path, probe.headers, body = result.bytes, remoteAddress = probe.remoteAddress)
                     BodyResult.Unwritable -> {
-                        respond(Response.error(ProtocolError.InternalError("保存上传文件失败")))
+                        respond(Response.error(routes.failures.internalError("保存上传文件失败")))
                         discardLeftovers(body)
                         return
                     }
@@ -161,7 +160,7 @@ class ReceiveServer(
             } else {
                 probe
             }
-            if (request == null) Response.error(ProtocolError.TooLarge) else routes.handle(request, admission())
+            if (request == null) Response.error(routes.failures.tooLarge) else routes.handle(request, admission())
         } finally {
             // 接收方正常收尾会自己把文件挪走；没挪走的（被拒、出错）在这里清掉
             temporary?.delete()

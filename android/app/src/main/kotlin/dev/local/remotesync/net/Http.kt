@@ -40,6 +40,16 @@ interface Rejection {
 @Serializable
 data class ErrorResponse(val error: String, val message: String)
 
+/** 连接层自己会回的几种拒绝（SPEC §3.5）：没登记的路径、令牌不对、请求体过大、请求体有问题、处理器出了错。
+ *  状态码是连接层的事，错误码和那句话是线协议的一部分，由业务给 */
+class Rejections(
+    val notFound: Rejection,
+    val unauthorized: Rejection,
+    val tooLarge: Rejection,
+    val badRequest: (detail: String) -> Rejection,
+    val internalError: (detail: String) -> Rejection,
+)
+
 /** 收发 JSON 用的编解码（SPEC §3.3）。解的时候只认自己要的键，业务的消息也用这一套 */
 object JSON {
     const val contentType = "application/json; charset=utf-8"

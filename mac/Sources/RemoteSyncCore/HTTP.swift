@@ -111,3 +111,27 @@ public protocol HTTPRejection: Error, Sendable {
     var code: String { get }
     var message: String { get }
 }
+
+/// 连接层自己会回的几种拒绝（SPEC §3.5）：没登记的路径、令牌不对、请求体过大、请求体有问题、处理器出了错。
+/// 状态码是连接层的事，错误码和那句话是线协议的一部分，由业务给
+public struct HTTPRejections: Sendable {
+    public var notFound: any HTTPRejection
+    public var unauthorized: any HTTPRejection
+    public var tooLarge: any HTTPRejection
+    public var badRequest: @Sendable (String) -> any HTTPRejection
+    public var internalError: @Sendable (String) -> any HTTPRejection
+
+    public init(
+        notFound: any HTTPRejection,
+        unauthorized: any HTTPRejection,
+        tooLarge: any HTTPRejection,
+        badRequest: @escaping @Sendable (String) -> any HTTPRejection,
+        internalError: @escaping @Sendable (String) -> any HTTPRejection
+    ) {
+        self.notFound = notFound
+        self.unauthorized = unauthorized
+        self.tooLarge = tooLarge
+        self.badRequest = badRequest
+        self.internalError = internalError
+    }
+}

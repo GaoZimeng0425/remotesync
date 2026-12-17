@@ -1,5 +1,6 @@
 package dev.local.remotesync.data
 
+import dev.local.remotesync.net.Rejections
 import dev.local.remotesync.net.Rejection
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -29,6 +30,15 @@ sealed class ProtocolError(
     class BadRequest(detail: String) : ProtocolError(400, "bad_request", "请求无效：$detail")
     class InternalError(detail: String) : ProtocolError(500, "internal", "对方处理失败：$detail")
 }
+
+/** RemoteSync 给连接层的那几种拒绝，都是 ProtocolError，错误码和那句话见 SPEC §3.5 */
+val protocolRejections: Rejections = Rejections(
+    ProtocolError.NotFound,
+    ProtocolError.Unauthorized,
+    ProtocolError.TooLarge,
+    badRequest = { ProtocolError.BadRequest(it) },
+    internalError = { ProtocolError.InternalError(it) },
+)
 
 /** 发送方遇到的失败：要么是对方明确拒绝，要么是连接层面没走通 */
 sealed class SendFailure(detail: String) : Exception(detail) {

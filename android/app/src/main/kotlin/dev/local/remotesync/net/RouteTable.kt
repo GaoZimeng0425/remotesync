@@ -15,6 +15,8 @@ typealias RouteHandler = suspend (Request, Remote) -> Response
 class RouteTable private constructor(
     private val routes: List<Route>,
     private val authorize: suspend (String) -> Boolean,
+    /** 连接层自己会回的那几种拒绝，由业务给 */
+    val failures: Rejections,
 ) {
     /** 请求体的收法。服务器在请求头阶段就按它决定怎么收 */
     enum class BodyShape {
@@ -35,7 +37,7 @@ class RouteTable private constructor(
         val handler: RouteHandler,
     )
 
-    class Builder(val authorize: suspend (String) -> Boolean) {
+    class Builder(val authorize: suspend (String) -> Boolean, val failures: Rejections) {
         private val routes = mutableListOf<Route>()
 
         /** 登记一个端点。同一个方法加路径登记了多次，后登记的盖掉先登记的 */
@@ -54,7 +56,7 @@ class RouteTable private constructor(
         fun route(endpoint: Endpoint, handler: RouteHandler): Builder =
             route(endpoint.method, endpoint.path, endpoint.requiresToken, endpoint.body, handler)
 
-        fun build(): RouteTable = RouteTable(routes.toList(), authorize)
+        fun build(): RouteTable = RouteTable(routes.toList(), authorize, failures)
     }
 
     /** 服务器在请求头阶段问的：这个请求体怎么收。没登记的端点是 null，照没有请求体收，分派时回 404 */
@@ -68,14 +70,14 @@ class RouteTable private constructor(
         val source = request.remoteAddress
         if (source == null || !admission.admits(source)) return Response.error(admission.rejection)
         val remote = Remote(source, request.headers["x-remotesync-from"])
-        val (route, parameters) = find(request.method, request.path) ?: return Response.error(ProtocolError.NotFound)
+        val (route, parameters) = find(request.method, request.path) ?: return Response.error(failures.notFound)
         return try {
-            if (route.requiresToken && !accepts(request.bearerToken)) throw ProtocolError.Unauthorized
+            if (route.requiresToken && !accepts(request.bearerToken)) return Response.error(failures.unauthorized)
             route.handler(Request(request.method, request.path, request.headers, request.body, request.upload, source, parameters), remote)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            Response.error(failure as? Rejection ?: ProtocolError.InternalError("处理请求时出错"))
+            Response.error(failure as? Rejection ?: failures.internalError("处理请求时出错"))
         }
     }
 
@@ -103,7 +105,7 @@ class RouteTable private constructor(
     }
 
     companion object {
-        fun build(authorize: suspend (String) -> Boolean, register: Builder.() -> Unit): Builder =
-            Builder(authorize).apply(register)
+        fun build(authorize: suspend (String) -> Boolean, failures: Rejections, register: Builder.() -> Unit): Builder =
+            Builder(authorize, failures).apply(register)
     }
 }

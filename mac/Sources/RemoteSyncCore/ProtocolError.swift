@@ -53,9 +53,22 @@ public enum ProtocolError: Error, Sendable, Hashable, HTTPRejection {
         case .badRequest(let detail): "请求无效：\(detail)"
         case .tooLarge: "内容超过大小上限"
         case .notFound: "接口不存在"
-            case .internalError(let detail): "对方处理失败：\(detail)"
-            }
+        case .internalError(let detail): "对方处理失败：\(detail)"
         }
+    }
+}
+
+/// RemoteSync 给连接层的那几种拒绝，都是 ProtocolError，错误码和那句话见 SPEC §3.5
+public extension ProtocolError {
+    static var rejections: HTTPRejections {
+        HTTPRejections(
+            notFound: ProtocolError.notFound,
+            unauthorized: ProtocolError.unauthorized,
+            tooLarge: ProtocolError.tooLarge,
+            badRequest: { ProtocolError.badRequest($0) },
+            internalError: { ProtocolError.internalError($0) }
+        )
+    }
 }
 
 public enum SendFailure: Error, Sendable, Hashable {

@@ -28,6 +28,7 @@ import dev.local.remotesync.data.Time
 import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
+import dev.local.remotesync.data.protocolRejections
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -71,7 +72,7 @@ class Receiver(
     private val pairing = Mutex()
 
     /** 这台设备提供的端点（SPEC §3.2）。服务器收请求体和分派都看它 */
-    val routes: RouteTable = RouteTable.build({ authorize(it) }) {
+    val routes: RouteTable = RouteTable.build({ authorize(it) }, protocolRejections) {
         route(Endpoint.INFO) { _, remote -> Response.json(Wire.encode(info(remote.senderToken, remote.address))) }
         route(Endpoint.PAIR) { request, remote ->
             Response.json(Wire.encode(pair(decodeBody<PairRequest>(request), remote.address)))

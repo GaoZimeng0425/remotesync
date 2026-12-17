@@ -173,7 +173,7 @@ private final class ConnectionHandler: ChannelInboundHandler {
     private var incomingURL: URL?
     private var receivedBytes: Int64 = 0
     private var discardedBytes: Int64 = 0
-    private var failure: ProtocolError?
+    private var failure: (any HTTPRejection)?
     private var finished = false
     private var rejected = false
 
@@ -200,14 +200,14 @@ private final class ConnectionHandler: ChannelInboundHandler {
                 do {
                     try incoming.write(contentsOf: chunk)
                 } catch {
-                    fail(.internalError("保存上传文件失败"))
+                    fail(routes.failures.internalError("保存上传文件失败"))
                     return
                 }
                 receivedBytes += count
-                if receivedBytes > options.maxFileBytes { fail(.tooLarge) }
+                if receivedBytes > options.maxFileBytes { fail(routes.failures.tooLarge) }
             } else {
                 body.append(chunk)
-                if body.count > options.maxTextBytes { fail(.tooLarge) }
+                if body.count > options.maxTextBytes { fail(routes.failures.tooLarge) }
             }
 
         case .end:
@@ -249,7 +249,7 @@ private final class ConnectionHandler: ChannelInboundHandler {
             if options.bearer.accepts(token) {
                 beginUpload()
             } else {
-                fail(.unauthorized)
+                fail(routes.failures.unauthorized)
             }
         }
         idle.restart(on: channel, timeout: options.idleTimeout)
@@ -259,7 +259,7 @@ private final class ConnectionHandler: ChannelInboundHandler {
         let url = options.incomingDirectory.appending(path: UUID().uuidString + ".part")
         guard FileManager.default.createFile(atPath: url.path, contents: nil),
               let handle = try? FileHandle(forWritingTo: url) else {
-            fail(.internalError("无法创建临时文件"))
+            fail(routes.failures.internalError("无法创建临时文件"))
             return
         }
         incoming = handle
@@ -267,19 +267,19 @@ private final class ConnectionHandler: ChannelInboundHandler {
     }
 
     /// 记下第一个错误，剩下的请求体照收但不处理，收完再回错误响应
-    private func fail(_ error: ProtocolError) {
+    private func fail(_ error: any HTTPRejection) {
         if failure == nil { failure = error }
     }
 
     private func discard(_ count: Int64, on channel: Channel) {
         discardedBytes += count
         if discardedBytes > options.discardLimit {
-            reject(on: channel, error: failure ?? .badRequest("请求体过大"))
+            reject(on: channel, error: failure ?? routes.failures.badRequest("请求体过大"))
         }
     }
 
     /// 回错误响应并关连接
-    private func reject(on channel: Channel, error: ProtocolError) {
+    private func reject(on channel: Channel, error: any HTTPRejection) {
         rejected = true
         finished = true
         idle.cancel()
