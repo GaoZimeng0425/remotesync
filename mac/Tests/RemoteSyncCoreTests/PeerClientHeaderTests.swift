@@ -79,6 +79,12 @@ struct PeerClientHeaderTests {
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
     }
 
+    /// 2xx 的正文不是要的那份内容时，照解码错误往上抛，不另编一句话（SPEC §4「发送」）。Android 的 PeerClientTest 是同一条
+    @Test func undecodableContentIsThrownAsIs() async throws {
+        HeaderStub.set { _ in (200, [:], Data("不是 JSON".utf8)) }
+        await #expect(throws: DecodingError.self) { try await client().fetchInfo() }
+    }
+
     /// 自己的令牌每次发请求时读当前值：重新生成以后，发出去的头里就是新的。
     /// 接收方有两条只靠发送方令牌头分得出的对端（来源是回环，地址对不上任何一条），
     /// 消息落进谁的会话，头里带的就是谁的令牌

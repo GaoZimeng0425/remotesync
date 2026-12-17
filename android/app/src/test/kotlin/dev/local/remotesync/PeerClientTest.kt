@@ -1,7 +1,6 @@
 package dev.local.remotesync
 
 import dev.local.remotesync.data.Peer
-import dev.local.remotesync.data.SendFailure
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.net.Endpoint
 import dev.local.remotesync.net.PeerClient
@@ -9,8 +8,8 @@ import dev.local.remotesync.net.ReceiveServer
 import dev.local.remotesync.net.Response
 import dev.local.remotesync.net.RouteTable
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.SerializationException
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.File
@@ -27,9 +26,9 @@ class PeerClientTest {
         root.deleteRecursively()
     }
 
-    /** 2xx 的正文不是要的那份内容时，说对方返回的内容无法识别，不当成崩溃 */
+    /** 2xx 的正文不是要的那份内容时，照解码错误往上抛，不另编一句话（SPEC §4「发送」）。Mac 的 PeerClientHeaderTests 是同一条 */
     @Test
-    fun unrecognizedContentIsATransportFailure() {
+    fun undecodableContentIsThrownAsIs() {
         val routes = RouteTable.build(authorize = { true }) {
             route("GET", Endpoint.INFO.path, requiresToken = false) { _, _ -> Response(200, emptyMap(), "不是 JSON".toByteArray()) }
         }.build()
@@ -37,7 +36,6 @@ class PeerClientTest {
         runBlocking { started.start() }
         server = started
         val client = PeerClient(Peer(newId(), "x", "127.0.0.1", checkNotNull(started.port), ""), ownToken = "x")
-        val failure = assertThrows(SendFailure.Transport::class.java) { runBlocking { client.fetchInfo() } }
-        assertEquals("对方返回的内容无法识别", failure.message)
+        assertThrows(SerializationException::class.java) { runBlocking { client.fetchInfo() } }
     }
 }

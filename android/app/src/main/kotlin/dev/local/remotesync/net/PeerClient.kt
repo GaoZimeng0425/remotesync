@@ -17,7 +17,6 @@ import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerializationException
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -105,8 +104,8 @@ class PeerClient(
 }
 
 /**
- * 地址先过输入那一关，不合法规格的请求根本不发。连接层只说得出「被拒了」，
- * 连不上、解不开内容这类它照原样抛，都在这里翻成 RemoteSync 自己的失败
+ * 地址先过输入那一关，不合法规格的请求根本不发。连接层只说得出「被拒了」，连不上它照原样抛，
+ * 都在这里翻成 RemoteSync 自己的失败。2xx 的正文解不开也照原样抛，和 Mac 一样
  */
 private suspend fun <T> translated(host: String, port: Int, request: suspend () -> T): T {
     AddressInput.problem(host, port)?.let { throw SendFailure.Transport("地址「$host」或端口 $port 不合法，请检查后重试。") }
@@ -114,8 +113,6 @@ private suspend fun <T> translated(host: String, port: Int, request: suspend () 
         request()
     } catch (rejected: HTTPClient.Rejected) {
         throw SendFailure.Rejected(rejected.status, rejected.code, rejected.message)
-    } catch (unrecognized: SerializationException) {
-        throw SendFailure.Transport("对方返回的内容无法识别")
     } catch (broken: IOException) {
         throw SendFailure.Unreachable(broken)
     }
