@@ -219,8 +219,6 @@ import Testing
 
     @Test func parsesSelfAndPeers() throws {
         let status = try TailscaleStatus.parse(Self.fixture)
-        #expect(status.magicDNSSuffix == "tail31b91.ts.net")
-        #expect(status.selfDevice.isSelf)
         #expect(status.selfDevice.dnsLabel == "elevatesphere-macbook")
         #expect(status.peers.map(\.hostName) == ["Xiaomi Pad 9 Pro Max", "锤子 R2"])
         let pad = try #require(status.peers.first { $0.dnsLabel == "xiaomi-pad-9-pro-max" })

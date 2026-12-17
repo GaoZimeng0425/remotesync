@@ -8,7 +8,6 @@ public struct TailscaleDevice: Identifiable, Sendable, Hashable {
     public var os: String
     public var addresses: [String]
     public var online: Bool
-    public var isSelf: Bool
     /// 最近一次在线的时刻。此刻在线，或者读不出来时是 nil
     public var lastSeen: Date? = nil
     /// 此刻在用的直连地址；空串是没有直连。在线但空闲的设备也是空，`Relay` 不是它的反面
@@ -31,7 +30,6 @@ public struct TailscaleDevice: Identifiable, Sendable, Hashable {
 public struct TailscaleStatus: Sendable {
     public let selfDevice: TailscaleDevice
     public let peers: [TailscaleDevice]
-    public let magicDNSSuffix: String?
     /// 本机 Tailscale 后端的状态，`Running` 才是连着。旧版本的输出里没有这个键
     public var backendState: String? = nil
 
@@ -103,7 +101,7 @@ public struct TailscaleStatus: Sendable {
             throw Failure.unexpectedOutput
         }
         guard !root.isEmpty else { throw Failure.unexpectedOutput }
-        func device(_ dict: [String: Any]?, isSelf: Bool) -> TailscaleDevice? {
+        func device(_ dict: [String: Any]?) -> TailscaleDevice? {
             guard let hostName = dict?["HostName"] as? String else { return nil }
             let dnsName = (dict?["DNSName"] as? String).flatMap { $0.isEmpty ? nil : String($0.dropLast(1)) }
             return TailscaleDevice(
@@ -113,24 +111,22 @@ public struct TailscaleStatus: Sendable {
                 os: (dict?["OS"] as? String) ?? "",
                 addresses: (dict?["TailscaleIPs"] as? [String]) ?? [],
                 online: (dict?["Online"] as? Bool) ?? false,
-                isSelf: isSelf,
                 lastSeen: moment(dict?["LastSeen"] as? String),
                 curAddr: (dict?["CurAddr"] as? String) ?? ""
             )
         }
-        guard let selfDevice = device(root["Self"] as? [String: Any], isSelf: true) else {
+        guard let selfDevice = device(root["Self"] as? [String: Any]) else {
             throw Failure.unexpectedOutput
         }
         var peers: [TailscaleDevice] = []
         if let peerDicts = root["Peer"] as? [String: [String: Any]] {
-            peers = peerDicts.values.compactMap { device($0, isSelf: false) }
+            peers = peerDicts.values.compactMap { device($0) }
         }
         // 与系统语言无关的确定顺序（中文 locale 下 localizedStandardCompare 会把中文排在前）
         peers.sort(by: { $0.hostName < $1.hostName })
         return TailscaleStatus(
             selfDevice: selfDevice,
             peers: peers,
-            magicDNSSuffix: root["MagicDNSSuffix"] as? String,
             backendState: root["BackendState"] as? String
         )
     }

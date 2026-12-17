@@ -10,11 +10,11 @@ struct NetworkLinkTests {
 
     private nonisolated static let mac = TailscaleDevice(
         key: "nABC", hostName: "这台 Mac", dnsName: "mac.tail31b91.ts.net.", os: "macOS",
-        addresses: ["100.119.43.15", "fd7a:115c:a1e0::1"], online: true, isSelf: true
+        addresses: ["100.119.43.15", "fd7a:115c:a1e0::1"], online: true
     )
 
     private nonisolated static func status() -> TailscaleStatus {
-        TailscaleStatus(selfDevice: mac, peers: [], magicDNSSuffix: "tail31b91.ts.net", backendState: "Running")
+        TailscaleStatus(selfDevice: mac, peers: [], backendState: "Running")
     }
 
     /// 本机网卡上只有一张局域网私网地址，网卡也是默认网卡 */
@@ -125,9 +125,9 @@ struct NetworkLinkTests {
         let pad = Peer(name: "平板", host: "100.109.120.118", port: 57_290, token: Tokens.generate())
         #expect(Self.tailscale({ Self.status() }, known: true).presence(of: pad) == .unknown)
         let offline = TailscaleDevice(
-            key: "nDEF", hostName: "Xiaomi Pad", dnsName: nil, os: "android", addresses: ["100.109.120.118"], online: false, isSelf: false
+            key: "nDEF", hostName: "Xiaomi Pad", dnsName: nil, os: "android", addresses: ["100.109.120.118"], online: false
         )
-        let status = TailscaleStatus(selfDevice: Self.mac, peers: [offline], magicDNSSuffix: "tail31b91.ts.net", backendState: "Running")
+        let status = TailscaleStatus(selfDevice: Self.mac, peers: [offline], backendState: "Running")
         #expect(TailscaleLink(read: { nil }, lastKnown: { status }).presence(of: pad) == .offline(lastSeen: nil))
         #expect(ConnectionMode.feilian.link(addresses: { [] }, lastRound: { [pad.id: .reachable] }).presence(of: pad) == .reachable)
         #expect(ConnectionMode.feilian.link(addresses: { [] }).presence(of: pad) == .unknown)

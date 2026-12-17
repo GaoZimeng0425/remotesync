@@ -8,22 +8,22 @@ struct FailureTextTests {
     private static let generic = "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"
     private nonisolated static let mac = TailscaleDevice(
         key: "nABC", hostName: "这台 Mac", dnsName: "mac.tail31b91.ts.net.", os: "macOS",
-        addresses: ["100.119.43.15"], online: true, isSelf: true
+        addresses: ["100.119.43.15"], online: true
     )
     private nonisolated static let pad = TailscaleDevice(
         key: "nDEF", hostName: "Xiaomi Pad", dnsName: "xiaomi-pad-9-pro-max.tail31b91.ts.net.", os: "android",
-        addresses: ["100.109.120.118"], online: false, isSelf: false,
+        addresses: ["100.109.120.118"], online: false,
         lastSeen: Date.now.addingTimeInterval(-3 * 86_400 - 600)
     )
 
     private nonisolated static func status(_ backend: String?, peers: [TailscaleDevice] = [pad]) -> TailscaleStatus {
-        TailscaleStatus(selfDevice: mac, peers: peers, magicDNSSuffix: "tail31b91.ts.net", backendState: backend)
+        TailscaleStatus(selfDevice: mac, peers: peers, backendState: backend)
     }
 
     private nonisolated static func device(address: String, online: Bool, lastSeen: Date? = nil) -> TailscaleDevice {
         TailscaleDevice(
             key: "nXYZ", hostName: "对方", dnsName: nil, os: "android",
-            addresses: [address], online: online, isSelf: false, lastSeen: lastSeen
+            addresses: [address], online: online, lastSeen: lastSeen
         )
     }
 

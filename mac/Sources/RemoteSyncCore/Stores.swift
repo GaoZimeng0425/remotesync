@@ -231,12 +231,6 @@ public final class PeerStore {
         return peer
     }
 
-    public func update(_ peer: Peer) throws {
-        guard let index = peers.firstIndex(where: { $0.id == peer.id }) else { return }
-        peers[index] = peer
-        try persist()
-    }
-
     /// 本机给设备起别名：nil 是清掉。对端不存在时不动；先写盘再改内存，写不下来时内存不变
     public func rename(id: UUID, alias: String?) throws {
         guard let index = peers.firstIndex(where: { $0.id == id }) else { return }

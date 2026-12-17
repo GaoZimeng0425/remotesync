@@ -226,7 +226,7 @@ import Testing
 
         var wrongToken = peerA
         wrongToken.token = Tokens.generate()
-        try peersB.update(wrongToken)
+        try peersB.upsert(wrongToken)
         try senderB.sendText("冒充", to: peerA.id)
         let rejected = try #require(messagesB.messages.last)
         try await waitUntil { settled(messagesB, id: rejected.id) }
@@ -261,7 +261,7 @@ import Testing
         var rePaired = peerA
         rePaired.port = a.port
         rePaired.token = accepted.token
-        try peersB.update(rePaired)
+        try peersB.upsert(rePaired)
         senderB.retry(id: failed.id)
         try await waitUntil { settled(messagesB, id: failed.id) }
         #expect(state(messagesB, id: failed.id) == .delivered)

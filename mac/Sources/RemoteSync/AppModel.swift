@@ -127,7 +127,6 @@ final class AppModel {
         messages = MessageStore(fileURL: paths.messagesFile)
         // 准入和归因都在别的线程上读快照，不能把主线程隔离的 config 塞进 @Sendable 闭包。
         // bearer 是随 config 一起更新的令牌快照，ownToken 每次发请求时读它此刻的值
-        let mode = config.mode
         let bearer = config.bearer
         // 闭包要抓的是这个盒子，不是还没初始化完的自己
         let linkEntry = entry

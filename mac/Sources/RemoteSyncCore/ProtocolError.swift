@@ -53,13 +53,9 @@ public enum ProtocolError: Error, Sendable, Hashable, HTTPRejection {
         case .badRequest(let detail): "请求无效：\(detail)"
         case .tooLarge: "内容超过大小上限"
         case .notFound: "接口不存在"
-        case .internalError(let detail): "对方处理失败：\(detail)"
+            case .internalError(let detail): "对方处理失败：\(detail)"
+            }
         }
-    }
-
-    public var response: HTTPResponse {
-        .error(self)
-    }
 }
 
 public enum SendFailure: Error, Sendable, Hashable {

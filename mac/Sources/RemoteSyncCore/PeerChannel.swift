@@ -5,13 +5,6 @@ public enum PeerChannel: Equatable, Sendable {
     case tailscale
     case feilian
 
-    public var title: String {
-        switch self {
-        case .tailscale: "Tailscale"
-        case .feilian: "飞连"
-        }
-    }
-
     /// 按记下的地址判它属于哪个渠道（SPEC §5.5「渠道图标」）。先看 host，再按顺序看它知道的每一个地址
     public static func of(host: String, addresses: [String]?) -> PeerChannel? {
         if let found = of(host) { return found }

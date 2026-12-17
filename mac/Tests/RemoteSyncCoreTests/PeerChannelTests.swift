@@ -30,10 +30,4 @@ struct PeerChannelTests {
         let peer = Peer(name: "对端", host: host, port: 57_290, token: Tokens.generate(), addresses: addresses)
         #expect(peer.channel == expected)
     }
-
-    /** 悬停的四句话跟着链路走，在 NetworkLinkTests 里 */
-    @Test func theTitleNamesTheChannel() {
-        #expect(PeerChannel.tailscale.title == "Tailscale")
-        #expect(PeerChannel.feilian.title == "飞连")
-    }
 }
