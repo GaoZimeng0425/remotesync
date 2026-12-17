@@ -130,11 +130,11 @@ final class AppModel {
         let bearer = config.bearer
         // 闭包要抓的是这个盒子，不是还没初始化完的自己
         let linkEntry = entry
-        sender = Sender(peers: peers, messages: messages, ownToken: { bearer.value }, link: { linkEntry.link() })
+        // 发消息、取截图和打招呼共用同一份按对端缓存的客户端，不每轮每台新建 URLSession
+        let clients = PeerClientCache(ownToken: { bearer.value })
+        sender = Sender(peers: peers, messages: messages, link: { linkEntry.link() }, clients: clients)
         service = ReceiveService(config: config, peers: peers, messages: messages, paths: paths)
         pairing = PairingCoordinator()
-        // 取截图和打招呼共用同一份按对端缓存的客户端，不每轮每台新建 URLSession
-        let clients = PeerClientCache(ownToken: { bearer.value })
         screenshots = ScreenshotPicker(
             list: { peer in try await clients.client(for: peer).screenshots() },
             thumbnail: { peer, id in try await clients.client(for: peer).screenshotThumbnail(id: id) },
@@ -736,28 +736,6 @@ private final class ObserverToken: @unchecked Sendable {
 
     deinit {
         MainActor.assumeIsolated { remove() }
-    }
-}
-
-/// 按对端缓存的客户端，地址、端口或令牌变了才换新的，和 Sender.client(for:) 一个做法。
-/// 取截图和打招呼（Announcer）共用这一份
-private final class PeerClientCache: @unchecked Sendable {
-    private let ownToken: @Sendable () -> String
-    private let state = Mutex([UUID: PeerClient]())
-
-    init(ownToken: @escaping @Sendable () -> String) {
-        self.ownToken = ownToken
-    }
-
-    func client(for peer: Peer) -> PeerClient {
-        state.withLock { clients in
-            if let cached = clients[peer.id], cached.peer == peer {
-                return cached
-            }
-            let client = PeerClient(peer: peer, ownToken: ownToken)
-            clients[peer.id] = client
-            return client
-        }
     }
 }
 

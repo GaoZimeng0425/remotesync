@@ -14,26 +14,27 @@ public final class Sender {
     public let progress = TransferProgress()
     private let peers: PeerStore
     private let messages: MessageStore
-    private var clients: [UUID: PeerClient] = [:]
+    private let clients: PeerClientCache
     /// 还在路上的上传的把手，取消发送时按消息 ID 找到它停掉
     private var uploads: [UUID: UploadHandle] = [:]
     /// 此刻的链路，发不出去时问它是谁没连上（SPEC §5.1）。默认是 Tailscale 的链路、真读系统；测试里换成定死的
     private let link: @Sendable () -> any NetworkLink
-    /// 这台设备此刻的令牌，进请求头 `X-RemoteSync-From`。每次建客户端时读，重新生成令牌后发出去的就是新的
-    private let ownToken: @Sendable () -> String
+
     /// 一条消息有了结果（送达或失败）时叫一次。取消发送的消息已经不在库里，不算
     public var onSettled: ((Message, DeliveryState) -> Void)?
 
+    /// 传了 [clients] 就和取截图、打招呼共用那一份；没传就按 [ownToken] 自己建一份
     public init(
         peers: PeerStore,
         messages: MessageStore,
         ownToken: @escaping @Sendable () -> String = { "" },
-        link: @escaping @Sendable () -> any NetworkLink = { TailscaleLink() }
+        link: @escaping @Sendable () -> any NetworkLink = { TailscaleLink() },
+        clients: PeerClientCache? = nil
     ) {
         self.peers = peers
         self.messages = messages
-        self.ownToken = ownToken
         self.link = link
+        self.clients = clients ?? PeerClientCache(ownToken: ownToken)
     }
 
     /// 空白文字不入队，返回 nil
@@ -106,7 +107,7 @@ public final class Sender {
         guard messages.find(id: message.id) != nil else { return }
         mark(message, .sending)
         do {
-            let client = client(for: peer)
+            let client = clients.client(for: peer)
             switch message.kind {
             case .text:
                 _ = try await client.sendText(TextPayload(id: message.id, text: message.text ?? "", createdAt: message.createdAt))
@@ -142,16 +143,6 @@ public final class Sender {
     /// 发不出去时问一下链路，能说准是本机没连上还是对方不在线
     private func reason(for error: any Error, host: String) async -> String {
         await FailureText.describe(error, host: host, link: link())
-    }
-
-    /// 同一个对端复用会话，连接可以接着用；对端的地址、端口或令牌变了才换新的
-    private func client(for peer: Peer) -> PeerClient {
-        if let cached = clients[peer.id], cached.peer == peer {
-            return cached
-        }
-        let client = PeerClient(peer: peer, ownToken: ownToken)
-        clients[peer.id] = client
-        return client
     }
 
     /// internal 是给单测用的。以库里的为准：取消发送有一条很窄的窗口，上传刚完、记录已被删，这时它还会被叫到，什么都不该发生

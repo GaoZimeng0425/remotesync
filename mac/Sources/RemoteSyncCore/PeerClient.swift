@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// 对端 RemoteSync 的九个端点（SPEC §3.2）。连接怎么发是 HTTPClient 的事，这里只管每个端点的消息，
 /// 和把连接层的「被拒了」翻成 RemoteSync 自己的失败 */
@@ -148,6 +149,31 @@ public struct PeerClient: Sendable {
             throw SendFailure.transport("地址「\(host)」或端口 \(port) 不合法，请检查后重试。")
         } catch let rejected as HTTPClient.Rejected {
             throw SendFailure.rejected(status: rejected.status, code: rejected.code, message: rejected.message)
+        }
+    }
+}
+
+/// 按对端缓存的客户端：同一条对端记录复用，会话和连接接着用；记录变了才换新的。
+/// 发消息、取截图和打招呼共用一份，哪个线程调都行
+public final class PeerClientCache: Sendable {
+    private let make: @Sendable (Peer) -> PeerClient
+    private let clients = Mutex<[UUID: PeerClient]>([:])
+
+    public convenience init(ownToken: @escaping @Sendable () -> String) {
+        self.init(make: { PeerClient(peer: $0, ownToken: ownToken) })
+    }
+
+    /// 单测里换成数次数的
+    init(make: @escaping @Sendable (Peer) -> PeerClient) {
+        self.make = make
+    }
+
+    public func client(for peer: Peer) -> PeerClient {
+        clients.withLock { held in
+            if let cached = held[peer.id], cached.peer == peer { return cached }
+            let client = make(peer)
+            held[peer.id] = client
+            return client
         }
     }
 }
