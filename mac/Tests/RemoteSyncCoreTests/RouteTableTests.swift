@@ -157,7 +157,7 @@ import Testing
     }
 
     @Test func screenshotPathsAreFilledFromTheTemplate() {
-        #expect(Endpoint.screenshotThumbnailPath(id: "7") == "/v1/screenshots/7/thumbnail")
-        #expect(Endpoint.screenshotFetchPath(id: "7") == "/v1/screenshots/7/fetch")
+        #expect(Endpoint.screenshotThumbnail.path(id: "7") == "/v1/screenshots/7/thumbnail")
+        #expect(Endpoint.screenshotFetch.path(id: "7") == "/v1/screenshots/7/fetch")
     }
 }

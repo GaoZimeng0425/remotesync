@@ -180,12 +180,6 @@ class RouteTableTest {
     }
 
     @Test
-    fun screenshotPathsAreFilledFromTheTemplate() {
-        assertEquals("/v1/screenshots/7/thumbnail", Endpoint.SCREENSHOT_THUMBNAIL.pathOf("7"))
-        assertEquals("/v1/screenshots/7/fetch", Endpoint.SCREENSHOT_FETCH.pathOf("7"))
-    }
-
-    @Test
     fun aTemplateRouteHandsItsParameterToTheHandler() = runBlocking {
         val seen = AtomicReference<Map<String, String>>()
         val table = RouteTable.build({ true }) {

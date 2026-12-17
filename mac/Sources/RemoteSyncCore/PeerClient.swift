@@ -75,7 +75,7 @@ public struct PeerClient: Sendable {
 
     /// 最长边不超过 512 的 JPEG。对方回的不是图片时按读不出来算 */
     public func screenshotThumbnail(id: String) async throws -> Data {
-        let reply = try await translated { try await client.data("GET", Endpoint.screenshotThumbnailPath(id: id)) }
+        let reply = try await translated { try await client.data("GET", Endpoint.screenshotThumbnail.path(id: id)) }
         guard reply.response?.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("image/jpeg") == true else {
             throw SendFailure.transport("缩略图读不出来")
         }
@@ -84,7 +84,7 @@ public struct PeerClient: Sendable {
 
     /// 叫对方把这张截图发过来。文件按普通的文件消息送到，消息 ID 在应答里 */
     public func fetchScreenshot(id: String) async throws -> UUID {
-        let reply: FetchResponse = try await translated { try await client.json("POST", Endpoint.screenshotFetchPath(id: id), body: Data(), as: FetchResponse.self) }
+        let reply: FetchResponse = try await translated { try await client.json("POST", Endpoint.screenshotFetch.path(id: id), body: Data(), as: FetchResponse.self) }
         return reply.id
     }
 

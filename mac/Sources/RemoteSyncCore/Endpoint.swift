@@ -47,12 +47,9 @@ public enum Endpoint: Hashable, Sendable {
         }
     }
 
-    public static func screenshotThumbnailPath(id: String) -> String {
-        screenshotThumbnail.path.replacingOccurrences(of: "{id}", with: id)
-    }
-
-    public static func screenshotFetchPath(id: String) -> String {
-        screenshotFetch.path.replacingOccurrences(of: "{id}", with: id)
+    /// 把路径模板里的 `{id}` 换成真值 */
+    public func path(id: String) -> String {
+        path.replacingOccurrences(of: "{id}", with: id)
     }
 }
 

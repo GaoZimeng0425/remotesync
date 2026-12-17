@@ -20,9 +20,6 @@ enum class Endpoint(
     SCREENSHOT_THUMBNAIL("GET", "/v1/screenshots/{id}/thumbnail"),
     SCREENSHOT_FETCH("POST", "/v1/screenshots/{id}/fetch");
 
-    /** 把模板里的 `{id}` 换成真值。没有参数的端点原样返回 */
-    fun pathOf(id: String): String = path.replace("{id}", id)
-
     companion object {
         /** 文字消息体的上限，1 MiB（SPEC §3.4） */
         const val TEXT_LIMIT = 1 shl 20

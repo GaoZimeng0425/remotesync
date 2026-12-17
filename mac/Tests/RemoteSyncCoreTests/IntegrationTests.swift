@@ -320,13 +320,13 @@ import Testing
         #expect(listed.status == 404)
         #expect(try JSONDecoder().decode(ErrorResponse.self, from: listed.data).error == "not_found")
 
-        var thumbnail = URLRequest(url: try #require(URL(string: "\(base)\(Endpoint.screenshotThumbnailPath(id: "7"))")))
+        var thumbnail = URLRequest(url: try #require(URL(string: "\(base)\(Endpoint.screenshotThumbnail.path(id: "7"))")))
         thumbnail.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let thumb = try await send(thumbnail)
         #expect(thumb.status == 404)
         #expect(try JSONDecoder().decode(ErrorResponse.self, from: thumb.data).error == "not_found")
 
-        var fetch = URLRequest(url: try #require(URL(string: "\(base)\(Endpoint.screenshotFetchPath(id: "7"))")))
+        var fetch = URLRequest(url: try #require(URL(string: "\(base)\(Endpoint.screenshotFetch.path(id: "7"))")))
         fetch.httpMethod = "POST"
         fetch.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let fetched = try await send(fetch)

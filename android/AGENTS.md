@@ -66,7 +66,7 @@ app/src/main/kotlin/dev/local/remotesync/
     Clipboard.kt                 rememberTextCopier，把文字放进剪贴板
     ScanPairScreen.kt            扫码页：CameraX 取景与帧分析
     AddPeerScreen.kt、SettingsScreen.kt   设置页里有「连接」组（连接方式的二选一行，选了立刻生效）、「本机地址」（跟着链路走，没有可用地址时链路说该干什么）、截图的开关（拨到开时申请读照片的权限）和「回车发送」的开关
-app/src/test/kotlin/…            459 个 JVM 单测，平时跑 437 个。协议与准入那部分和 Mac 端是同一组用例，ShareIntentTest 是 Android 独有的
+app/src/test/kotlin/…            458 个 JVM 单测，平时跑 436 个。协议与准入那部分和 Mac 端是同一组用例，ShareIntentTest 是 Android 独有的
   ShareIntentTest.kt             Robolectric 验分享入口：清单解析、Intent 解析、share 落会话
   GraphStartTest.kt              Robolectric 验前台服务被重复拉起时不重投还在传的消息，走真实的 `Graph.start()`；服务被停掉再拉起来（`START_STICKY`，意图是空的）重新开始听
   PeerRemovalTest.kt             移除设备的整条路：删干净、文件删不掉不挡住、发出的文件副本也删、会话或对端存不下来时停住
@@ -123,7 +123,7 @@ app/src/main/res/xml/            文件共享路径、备份规则
 ```sh
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 cd android
-./gradlew :app:testDebugUnitTest     # 单测，共 459 个，平时跑 437 个；22 个按需截图的用例要加 -PrenderScreens=true 才跑
+./gradlew :app:testDebugUnitTest     # 单测，共 458 个，平时跑 436 个；22 个按需截图的用例要加 -PrenderScreens=true 才跑
 ./gradlew :app:testDebugUnitTest --tests "*.RenderScreenTest" -PrenderScreens=true   # 界面渲成 PNG，在 app/build/outputs/roborazzi/
 ./gradlew :app:testDebugUnitTest --tests "*.AddressInputTest"   # 定点跑按类名选，不按文件名：PureLogicTest.kt 里是 WireProtocolTest、NetPolicyTest、TokensTest、FileNameTest、AddressInputTest、LinksTest、NameLookupTest 七个类，RouterTest.kt 里还有 PairingCoordinatorTest 和 PeerStoreTest；类名选错了不报错，只是没跑，跑完核对结果文件的个数
 ./gradlew :app:assembleDebug         # 产物 app/build/outputs/apk/debug/app-debug.apk
