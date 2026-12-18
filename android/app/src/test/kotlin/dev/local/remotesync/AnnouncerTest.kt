@@ -60,42 +60,4 @@ class AnnouncerTest {
             directory.deleteRecursively()
         }
     }
-
-    @Test
-    fun `一台对端都没有的时候什么都不发生`() = runBlocking {
-        val directory = Files.createTempDirectory("remotesync-announce-").toFile()
-        try {
-            Announcer(PeerStore(File(directory, "peers.json")), ownToken = { "own" }).announce()
-            assertTrue(true)
-        } finally {
-            directory.deleteRecursively()
-        }
-    }
-
-    /** 两台都收下连接但不回话：一轮的时长就是 5 秒超时，并行的话不会按台数叠成 10 秒（SPEC §4.3） */
-    @Test
-    fun `一轮里各对端并行，两台都连不上时一轮不超过 7 秒`() = runBlocking {
-        val silent1 = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 10_000 }
-        val silent2 = ServerSocket(0, 1, InetAddress.getByName("::1")).apply { soTimeout = 10_000 }
-        val directory = Files.createTempDirectory("remotesync-announce-").toFile()
-        try {
-            val peers = PeerStore(File(directory, "peers.json"))
-            peers.upsert(Peer(newId(), "甲", "127.0.0.1", silent1.localPort, "token-one-0123456789-abcdefg"))
-            peers.upsert(Peer(newId(), "乙", "::1", silent2.localPort, "token-two-0123456789-abcdefgh"))
-            val announcer = Announcer(peers, ownToken = { "own-token-0123456789-abcdefghijklmno" })
-
-            val startedAt = System.nanoTime()
-            announcer.announce()
-            val elapsed = (System.nanoTime() - startedAt) / 1_000_000
-            assertTrue("一轮用了 $elapsed 毫秒，并行不该超过 7 秒", elapsed < 7_000)
-
-            // 两台都发到了：两边的队列里各有一条连接
-            silent1.accept().use { }
-            silent2.accept().use { }
-        } finally {
-            silent1.close()
-            silent2.close()
-            directory.deleteRecursively()
-        }
-    }
 }

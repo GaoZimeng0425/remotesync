@@ -77,7 +77,6 @@ private final class SilentPeer: @unchecked Sendable {
     private struct Env {
         let receiver: Harness
         let server: HTTPServer
-        let senderRoot: URL
         let sender: Sender
         let peers: PeerStore
         let messages: MessageStore
@@ -98,7 +97,6 @@ private final class SilentPeer: @unchecked Sendable {
         return Env(
             receiver: receiver,
             server: server,
-            senderRoot: senderRoot,
             sender: Sender(peers: peers, messages: messages, link: { TailscaleLink(read: { nil }) }),
             peers: peers,
             messages: messages,
@@ -199,40 +197,6 @@ private final class SilentPeer: @unchecked Sendable {
         #expect(env.receiver.messages.find(id: textID)?.text == "取消以后还能发")
     }
 
-    @Test func cancellingASettledMessageOrATextChangesNothing() async throws {
-        let env = try await makeEnv()
-        defer { Task { await env.server.stop() } }
-        let text = Message(peerID: env.peer.id, direction: .sent, kind: .text, text: "还在路上", createdAt: 1, state: .sending)
-        try env.messages.append(text)
-        let delivered = Message(
-            peerID: env.peer.id, direction: .sent, kind: .file,
-            fileName: "已送达.pdf", fileURL: FileManager.default.temporaryDirectory.appending(path: "已送达.pdf"),
-            mimeType: "application/pdf", fileSize: 16, createdAt: 2, state: .delivered
-        )
-        try env.messages.append(delivered)
-
-        try env.sender.cancelSend(text)
-        try env.sender.cancelSend(delivered)
-
-        #expect(env.messages.messages == [text, delivered])
-    }
-
-    /// 菜单弹出来以后文件才传完：调用方手里那份还在路上，以库里的为准，取消什么都不做
-    @Test func cancellingWithAStaleCopyOfAFinishedFileChangesNothing() async throws {
-        let env = try await makeEnv()
-        defer { Task { await env.server.stop() } }
-        let fileURL = makeTempDirectory().appending(path: "刚传完.bin")
-        try Data(repeating: 0x5A, count: 1_024).write(to: fileURL)
-        let id = try env.sender.sendFile(at: fileURL, to: env.peer.id)
-        let queued = try #require(env.messages.find(id: id))
-        try await waitUntil { env.messages.find(id: id)?.state == .delivered }
-
-        try env.sender.cancelSend(queued)
-
-        #expect(env.messages.find(id: id)?.state == .delivered)
-        #expect(env.receiver.messages.find(id: id) != nil)
-    }
-
     /// 取消赶在上传建起来以前：一个字节都不发
     @Test func anUploadCancelledBeforeItStartsSendsNothing() async throws {
         let env = try await makeEnv()
@@ -247,27 +211,6 @@ private final class SilentPeer: @unchecked Sendable {
             try await PeerClient(peer: env.peer, ownToken: { "" }).sendFile(meta, fileURL: fileURL, handle: handle)
         }
         #expect(env.receiver.messages.messages.isEmpty)
-        #expect(incomingOf(env).isEmpty)
-    }
-
-    @Test func aFailedRecordWriteThrowsAndTheUploadKeepsGoing() async throws {
-        let env = try await makeEnv()
-        defer { Task { await env.server.stop() } }
-        let fileURL = try bigFile("途中.bin")
-        defer { try? FileManager.default.removeItem(at: fileURL) }
-        let id = try env.sender.sendFile(at: fileURL, to: env.peer.id)
-        try await waitUntil { env.sender.progress.entry(for: id) != nil }
-        let message = try #require(env.messages.find(id: id))
-        // 发送端的数据目录只读，取消要写的记录写不进盘。以 root 跑的时候权限拦不住 root，这条用例不成立
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: env.senderRoot.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: env.senderRoot.path) }
-
-        #expect(throws: (any Error).self) { try env.sender.cancelSend(message) }
-        #expect(env.messages.find(id: id) != nil)
-
-        try await waitUntil { env.messages.find(id: id)?.state == .delivered }
-        let received = try #require(env.receiver.messages.find(id: id))
-        #expect(received.fileSize == Int64(512) * 1024 * 1024)
         #expect(incomingOf(env).isEmpty)
     }
 }

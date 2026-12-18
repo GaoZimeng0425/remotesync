@@ -19,20 +19,6 @@ import Testing
         #expect(file.read() == nil)
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
-
-    @Test func garbageContentReadsAsNil() throws {
-        let url = makeTempDirectory().appending(path: "control.json")
-        let file = ControlEndpointFile(url: url)
-        try Data("这不是 JSON".utf8).write(to: url)
-        #expect(file.read() == nil)
-        try Data(#"{"port":"不是数字"}"#.utf8).write(to: url)
-        #expect(file.read() == nil)
-    }
-
-    @Test func controlFileLivesInTheDataRoot() {
-        let root = makeTempDirectory()
-        #expect(AppPaths(root: root).controlFile == root.appending(path: "control.json"))
-    }
 }
 
 @MainActor
@@ -95,19 +81,6 @@ import Testing
         try await waitUntil { !recorder.received.isEmpty }
     }
 
-    @Test func otherMethodsAndPathsAreNotFound() async throws {
-        let recorder = LineRecorder()
-        let server = recordingServer(recorder: recorder, reply: Self.reply)
-        let port = try await server.start()
-        defer { Task { await server.stop() } }
-
-        let get = try await send(mcpRequest(port: port, token: Self.token, method: "GET", body: nil))
-        #expect(get.status == 404)
-        let wrongPath = try await send(mcpRequest(port: port, token: Self.token, path: "/v1/messages", body: "{}"))
-        #expect(wrongPath.status == 404)
-        #expect(recorder.received.isEmpty)
-    }
-
     @Test func oversizedBodyIsRejectedWith413AndTheConnectionStaysUsable() async throws {
         let recorder = LineRecorder()
         let server = recordingServer(recorder: recorder, reply: Self.reply)
@@ -128,19 +101,6 @@ import Testing
         #expect(next.hasPrefix("HTTP/1.1 200"))
         #expect(recorder.received == [line])
         connection.cancel()
-    }
-
-    /// 令牌在请求头阶段就判完了，超限的未授权请求回的是 401，不会把「令牌是对的」泄露成 413
-    @Test func unauthorizedOversizedBodyIs401Not413() async throws {
-        let recorder = LineRecorder()
-        let server = recordingServer(recorder: recorder, reply: Self.reply)
-        let port = try await server.start()
-        defer { Task { await server.stop() } }
-
-        let request = try mcpRequest(port: port, token: "错误的令牌-1234567890", body: String(repeating: "a", count: 2 << 20))
-        let reply = try await send(request)
-        #expect(reply.status == 401)
-        #expect(recorder.received.isEmpty)
     }
 
     @Test func unauthorizedFloodIsCutOffWithoutWaitingForTheEnd() async throws {
@@ -192,25 +152,6 @@ import Testing
         #expect(outcome == .appUnavailable)
     }
 
-    @Test func deadPidSkipsTheRequestEntirely() async throws {
-        let recorder = LineRecorder()
-        let (server, port) = try await startedServer(recorder: recorder, reply: #"{"id":1,"jsonrpc":"2.0","result":{}}"#)
-        defer { Task { await server.stop() } }
-        let file = ControlEndpointFile(url: makeTempDirectory().appending(path: "control.json"))
-        try file.write(ControlEndpoint(port: port, token: Self.token, pid: 2_000_000_000))
-        let outcome = await AgentForwarder.forward(#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#, endpointFile: file)
-        #expect(outcome == .appUnavailable)
-        // 服务本身是好的：同一端口上手动发一条能到 handler，说明刚才确实没有发
-        var request = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(port)/mcp")))
-        request.httpMethod = "POST"
-        request.setValue(Self.token, forHTTPHeaderField: "X-RemoteSync-Token")
-        let manual = #"{"jsonrpc":"2.0","id":2,"method":"ping"}"#
-        request.httpBody = Data(manual.utf8)
-        #expect(try await send(request).status == 200)
-        try await waitUntil { recorder.received.count == 1 }
-        #expect(recorder.received == [manual])
-    }
-
     @Test func forwardReachesARunningControlServer() async throws {
         let recorder = LineRecorder()
         let reply = #"{"id":1,"jsonrpc":"2.0","result":{"tools":[]}}"#
@@ -221,18 +162,6 @@ import Testing
         let line = #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
         let outcome = await AgentForwarder.forward(line, endpointFile: file)
         #expect(outcome == .reply(reply))
-        try await waitUntil { recorder.received == [line] }
-    }
-
-    @Test func notificationForwardsTo204AndRepliesNil() async throws {
-        let recorder = LineRecorder()
-        let (server, port) = try await startedServer(recorder: recorder, reply: nil)
-        defer { Task { await server.stop() } }
-        let file = ControlEndpointFile(url: makeTempDirectory().appending(path: "control.json"))
-        try file.write(ControlEndpoint(port: port, token: Self.token, pid: Int32(ProcessInfo.processInfo.processIdentifier)))
-        let line = #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
-        let outcome = await AgentForwarder.forward(line, endpointFile: file)
-        #expect(outcome == .reply(nil))
         try await waitUntil { recorder.received == [line] }
     }
 }

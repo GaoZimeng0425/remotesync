@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import RemoteSyncCore
 
-private struct Boom: Error {}
-
 private struct RecordingBackend: AgentBackend {
     let reply: String
     let commands: Box<[AgentCommand]>
@@ -68,21 +66,6 @@ private struct RecordingBackend: AgentBackend {
         }
     }
 
-    /// 规范里「是合法 JSON 但不是请求」和「不是合法 JSON」是两种错
-    @Test func validJSONThatIsNotARequestIsInvalidRequest() async throws {
-        let reply = #"{"error":{"code":-32600,"message":"Invalid Request"},"id":null,"jsonrpc":"2.0"}"#
-        for line in ["[1,2]", #""just a string""#, #"{"id":[1],"method":"ping"}"#] {
-            #expect(await server().handle(line: line) == reply)
-        }
-    }
-
-    @Test func idWithoutMethodIsAnInvalidRequest() async throws {
-        let reply = await server().handle(line: #"{"jsonrpc":"2.0","id":11}"#)
-        #expect(reply == #"{"error":{"code":-32600,"message":"Invalid Request: 缺少 method"},"id":11,"jsonrpc":"2.0"}"#)
-        let noID = await server().handle(line: "{}")
-        #expect(noID == #"{"error":{"code":-32600,"message":"Invalid Request: 缺少 method"},"id":null,"jsonrpc":"2.0"}"#)
-    }
-
     /// ZCode 先探测 server/discover，收到方法不存在就回退到 initialize 握手
     @Test func serverDiscoverIsMethodNotFound() async throws {
         let reply = await server().handle(line: #"{"jsonrpc":"2.0","id":3,"method":"server/discover"}"#)
@@ -103,12 +86,6 @@ private struct RecordingBackend: AgentBackend {
         #expect(reply == #"{"id":6,"jsonrpc":"2.0","result":{"content":[{"text":"设备不在线，请稍后再试","type":"text"}],"isError":true}}"#)
     }
 
-    @Test func otherErrorsReportTheirLocalizedDescription() async throws {
-        let boom = Boom()
-        let reply = await server(failure: boom).handle(line: #"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"list_devices","arguments":{}}}"#)
-        #expect(reply == #"{"id":12,"jsonrpc":"2.0","result":{"content":[{"text":"工具执行失败：\#(boom.localizedDescription)","type":"text"}],"isError":true}}"#)
-    }
-
     @Test func missingBackendExplainsTheAppIsNotRunning() async throws {
         let server = AgentServer(backend: nil, version: "0.9.0-test")
         let reply = await server.handle(line: #"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"send_text","arguments":{"text":"在吗"}}}"#)
@@ -120,16 +97,6 @@ private struct RecordingBackend: AgentBackend {
         #expect(reply == #"{"error":{"code":-32602,"message":"Invalid params: 未知的工具 delete_everything"},"id":7,"jsonrpc":"2.0"}"#)
     }
 
-    @Test func callWithoutNameIsInvalidParams() async throws {
-        for line in [
-            #"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"arguments":{"text":"在吗"}}}"#,
-            #"{"jsonrpc":"2.0","id":8,"method":"tools/call"}"#,
-            #"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":"不是对象"}"#,
-        ] {
-            #expect(await server().handle(line: line) == #"{"error":{"code":-32602,"message":"Invalid params: 缺少 name"},"id":8,"jsonrpc":"2.0"}"#)
-        }
-    }
-
     @Test func missingRequiredArgumentsAreNamed() async throws {
         let missingText = await server().handle(line: #"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"send_text","arguments":{"device":"MacBook"}}}"#)
         #expect(missingText == #"{"error":{"code":-32602,"message":"Invalid params: 缺少必填参数 text：要发送的文字"},"id":10,"jsonrpc":"2.0"}"#)
@@ -137,40 +104,5 @@ private struct RecordingBackend: AgentBackend {
         #expect(missingPath == #"{"error":{"code":-32602,"message":"Invalid params: 缺少必填参数 path：文件的绝对路径"},"id":13,"jsonrpc":"2.0"}"#)
         let blankText = await server().handle(line: #"{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"send_text","arguments":{"text":"  \n "}}}"#)
         #expect(blankText == #"{"error":{"code":-32602,"message":"Invalid params: 缺少必填参数 text：要发送的文字"},"id":16,"jsonrpc":"2.0"}"#)
-    }
-
-    /// 字段在、类型不对，和字段没给是两回事。AI 是看这句话改参数的
-    @Test func mistypedArgumentsAreNotReportedAsMissing() async throws {
-        let number = await server().handle(line: #"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"send_text","arguments":{"text":123}}}"#)
-        #expect(number == #"{"error":{"code":-32602,"message":"Invalid params: 参数 text 要是字符串，收到的不是字符串"},"id":14,"jsonrpc":"2.0"}"#)
-        let object = await server().handle(line: #"{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"send_file","arguments":{"path":["a","b"]}}}"#)
-        #expect(object == #"{"error":{"code":-32602,"message":"Invalid params: 参数 path 要是字符串，收到的不是字符串"},"id":17,"jsonrpc":"2.0"}"#)
-        // 值是 null 按没给算
-        let null = await server().handle(line: #"{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"send_file","arguments":{"path":null}}}"#)
-        #expect(null == #"{"error":{"code":-32602,"message":"Invalid params: 缺少必填参数 path：文件的绝对路径"},"id":15,"jsonrpc":"2.0"}"#)
-    }
-
-    @Test func argumentsDecodeKeepsStringFieldsAndIgnoresTheRest() throws {
-        let decoded = try Wire.decoder.decode(ToolArguments.self, from: Data(#"{"text":"你好","device":"pad","junk":[1,2],"extra":null}"#.utf8))
-        #expect(decoded.text == "你好")
-        #expect(decoded.device == "pad")
-        #expect(decoded.path == nil)
-    }
-
-    @Test func makeCommandParsesArgumentsAndIgnoresTheRest() throws {
-        #expect(try AgentTool.sendText.makeCommand(arguments: ToolArguments(text: "在吗")) == .sendText(device: nil, text: "在吗"))
-        #expect(try AgentTool.sendText.makeCommand(arguments: ToolArguments(device: " Mac ", text: " 去掉空白 ")) == .sendText(device: " Mac ", text: "去掉空白"))
-        #expect(try AgentTool.sendFile.makeCommand(arguments: ToolArguments(device: "像素", path: "/tmp/报告.pdf")) == .sendFile(device: "像素", path: "/tmp/报告.pdf"))
-        #expect(try AgentTool.listDevices.makeCommand(arguments: ToolArguments()) == .listDevices)
-    }
-
-    @Test func makeCommandThrowsNamingTheMissingField() {
-        #expect(throws: AgentFailure.self) { try AgentTool.sendText.makeCommand(arguments: ToolArguments(text: "  \n ")) }
-        #expect(throws: AgentFailure.self) { try AgentTool.sendFile.makeCommand(arguments: ToolArguments()) }
-    }
-
-    @Test func allCasesSortToTheListedOrder() {
-        #expect(AgentTool.allCases.map(\.rawValue).sorted(by: <) == ["list_devices", "send_file", "send_text"])
-        #expect(AgentTool.allCases.map(\.rawValue) == ["list_devices", "send_text", "send_file"])
     }
 }

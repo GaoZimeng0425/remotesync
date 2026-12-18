@@ -37,7 +37,7 @@
 
 ### F1 从系统分享菜单发送
 
-- 现状（2026-12-05）：Android 这一半已实现，只差真机验收。`MainActivity` 在清单里接了 `SEND` 和 `SEND_MULTIPLE`，分享来的文件进当前会话的待发送附件，文字并入输入框，然后打开这个会话，点了发送才发出。处理过的分享由 `ShareGuard` 记下指纹，Activity 重建时同一份不再加。单测在 `ShareIntentTest.kt`。Mac 这一半没做，`Info.plist` 没有分享扩展，也没有服务菜单。
+- 现状（2026-12-05）：Android 这一半已实现，只差真机验收。`MainActivity` 在清单里接了 `SEND` 和 `SEND_MULTIPLE`，分享来的文件进当前会话的待发送附件，文字并入输入框，然后打开这个会话，点了发送才发出。处理过的分享由 `ShareGuard` 记下指纹，Activity 重建时同一份不再加。单测 `ShareIntentTest.kt` 2026-12-18 随测试瘦身删了，git 历史里有。Mac 这一半没做，`Info.plist` 没有分享扩展，也没有服务菜单。
 - 同类：LocalSend 在 Android、iOS、macOS、Windows 四端都接了系统分享菜单，见[更新日志](https://localsend.org/changelog)的 v1.2.0、v1.3.0、v1.16.0、v1.18.0。Taildrop 在 macOS 用右键的分享菜单，在 Android 用系统的分享按钮，见[文档](https://tailscale.com/docs/features/taildrop)。NearDrop、PairDrop、Warpinator 的 Android 端也有。这是查到的同类里最普遍的一项。
 - 做法（Android，已实现）：已配对的设备有多台时进当前选中的会话，和 Mac 上把文件拖到 Dock 图标一致。选中的不是想发的那台时，要删掉附件，换个会话重新分享。
 - 目标（Mac）：在访达里对文件用右键菜单发给 RemoteSync，文件进当前会话的待发送附件。做法在分享扩展和服务菜单之间选。分享扩展要改 `mac/build.sh` 的组包方式，这一点没有验证过。

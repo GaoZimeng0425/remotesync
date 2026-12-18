@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import RemoteSyncCore
 
-/// 自己的会话替身，不和 ScreenshotClientTests 的 StubURLProtocol 共用静态状态
+/// 自己的会话替身，不和 AnnouncerTests 的 Stub 共用静态状态
 private final class HeaderStub: URLProtocol, @unchecked Sendable {
     private static let handler = Mutex<(@Sendable (URLRequest) -> (Int, [String: String], Data))?>(nil)
     private static let requests = Mutex<[URLRequest]>([])

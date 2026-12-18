@@ -11,7 +11,6 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
-import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -167,8 +165,6 @@ internal fun seedGraph(extra: Int = 0): Peer {
     return mac
 }
 
-internal fun macOf(graph: Graph): Peer = graph.peers.peers.value.first { it.id == "render-peer-mac" }
-
 /** 进度只有 Sender 自己在更，没有对外的写入口。字段改了名字这里会直接报错，跟着改即可。[sample] 为 null 表示这次传输结束、这一条从表里拿掉 */
 internal fun setProgress(graph: Graph, messageId: String, sample: TransferSample?) {
     val field = Sender::class.java.getDeclaredField("_progress")
@@ -208,23 +204,6 @@ private fun TestFrame(content: @Composable () -> Unit) {
             Box(Modifier.fillMaxSize().testTag("root")) { content() }
         }
     }
-}
-
-/** 各个 [RecreatingActivity] 实例共用的内容，重建出来的那一个也照它挂 */
-private val shownContent = mutableStateOf<(@Composable () -> Unit)>({})
-
-/** 自己在 onCreate 里挂内容的测试宿主。测试规则的 setContent 只在第一次 onCreate 生效，界面重建（转屏、切深浅色）以后就没有内容了 */
-internal class RecreatingActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContent { TestFrame(shownContent.value) }
-    }
-}
-
-/** 把界面挂到 [RecreatingActivity] 上并等它稳定。规则要用 createAndroidComposeRule<RecreatingActivity>()，外面套 hostActivityRule(RecreatingActivity::class.java) */
-internal fun AndroidComposeTestRule<*, *>.showSurvivingRecreation(content: @Composable () -> Unit) {
-    shownContent.value = content
-    waitForIdle()
 }
 
 /** 路径是相对测试进程的工作目录（模块目录）算的，写成相对路径会掉进源码目录 */

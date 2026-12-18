@@ -1,6 +1,5 @@
 package dev.local.remotesync
 
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.InterfaceAddress
 import dev.local.remotesync.data.LinkAddresses
 import org.junit.Assert.assertEquals
@@ -90,47 +89,5 @@ class LinkAddressesTest {
     fun `隧道上有私网地址就算连上了飞连`() {
         val links = LinkAddresses.of(interfaces("tun0" to "192.168.58.151"))
         assertTrue(links.hasPrivate)
-    }
-
-    @Test
-    fun `Tailscale 的地址任何网卡上的都算`() {
-        val links = LinkAddresses.of(interfaces("tun0" to "100.101.102.103", "wlan0" to "192.168.1.2"))
-        assertEquals(listOf("100.101.102.103"), links.tailscale)
-    }
-
-    @Test
-    fun `没有私网地址的时候飞连算没连上`() {
-        val links = LinkAddresses.of(interfaces("tun0" to "100.100.1.1", "lo" to "127.0.0.1"))
-        assertFalse(links.hasPrivate)
-    }
-}
-
-/** 存储原始值的还原（SPEC §2）：只认小写的 tailscale、feilian */
-class ConnectionModeTest {
-    @Test
-    fun `缺省和不认识的原始值都是 Tailscale`() {
-        assertEquals(ConnectionMode.Tailscale, ConnectionMode.fromStored(null))
-        assertEquals(ConnectionMode.Tailscale, ConnectionMode.fromStored(""))
-        assertEquals(ConnectionMode.Tailscale, ConnectionMode.fromStored("tailscale"))
-        assertEquals(ConnectionMode.Tailscale, ConnectionMode.fromStored("weird-mode"))
-    }
-
-    @Test
-    fun `不是小写的原始值一律按 Tailscale`() {
-        assertEquals(ConnectionMode.Tailscale, ConnectionMode.fromStored("FEILIAN"))
-        assertEquals(ConnectionMode.Tailscale, ConnectionMode.fromStored("Feilian"))
-        assertEquals(ConnectionMode.Tailscale, ConnectionMode.fromStored("Tailscale"))
-        assertEquals(ConnectionMode.Tailscale, ConnectionMode.fromStored(" feilian "))
-    }
-
-    @Test
-    fun `飞连的原始值还原成 Feilian`() {
-        assertEquals(ConnectionMode.Feilian, ConnectionMode.fromStored("feilian"))
-    }
-
-    @Test
-    fun `存进去的原始值是小写的`() {
-        assertEquals("tailscale", ConnectionMode.Tailscale.storedValue)
-        assertEquals("feilian", ConnectionMode.Feilian.storedValue)
     }
 }

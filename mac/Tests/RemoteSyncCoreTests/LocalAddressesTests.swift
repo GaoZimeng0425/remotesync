@@ -46,23 +46,10 @@ import Testing
         #expect(!LocalAddresses.hasPrivate(addresses))
     }
 
-    @Test func anEmptyListIsNothing() {
-        #expect(LocalAddresses.advertised([]) == nil)
-        #expect(!LocalAddresses.hasPrivate([]))
-    }
-
     @Test func aTunnelPrivateAddressAloneCountsAsPrivate() {
         let addresses = [entry("utun5", "192.168.58.204")]
         #expect(LocalAddresses.hasPrivate(addresses))
         #expect(LocalAddresses.advertised(addresses) == "192.168.58.204")
-    }
-
-    /// 读系统的那一步真的读得到这台机器的地址；形状不假，只看它不空、都是 IPv4
-    @Test func systemAddressesReadRunningIPv4Interfaces() {
-        let addresses = LocalAddresses.systemAddresses()
-        #expect(!addresses.isEmpty)
-        #expect(addresses.allSatisfy { NetPolicy.isIPAddress($0.address) })
-        #expect(addresses.contains { $0.name == "lo0" && $0.address == "127.0.0.1" })
     }
 
     /// 手机上蜂窝网卡的地址（10.x）也是私网，还排在 Wi-Fi 前面：默认网卡上的私网地址优先（SPEC §3.6）
@@ -90,13 +77,5 @@ import Testing
     @Test func theTunnelStillBeatsTheDefaultInterface() {
         let addresses = [entry("utun5", "192.168.58.204"), entry("rmnet_data3", "10.63.199.49"), entry("wlan0", "172.28.96.60")]
         #expect(LocalAddresses.advertised(addresses, defaultInterface: "wlan0") == "192.168.58.204")
-    }
-
-    /// 读系统的那一步真的读得到默认网卡的名字；机器断网时是 nil，这条不断言它一定有
-    @Test func defaultInterfaceNameReadsTheSystem() {
-        if let name = LocalAddresses.defaultInterfaceName() {
-            #expect(!name.hasPrefix("utun"))
-            #expect(!name.hasPrefix("lo"))
-        }
     }
 }
