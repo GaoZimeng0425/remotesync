@@ -48,6 +48,7 @@ public struct HTTPClient: Sendable {
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.connectionProxyDictionary = [:] // 空字典是不走系统代理，代理到不了对端
         return configuration
     }
 

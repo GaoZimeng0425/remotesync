@@ -7,6 +7,7 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.HttpRetryException
+import java.net.Proxy
 import java.net.URL
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -98,7 +99,8 @@ class HTTPClient(
     }
 
     private fun open(method: String, path: String, timeout: Duration, extra: Map<String, String>): HttpURLConnection {
-        val connection = url(path).openConnection() as HttpURLConnection
+        // 不走系统代理，代理到不了对端
+        val connection = url(path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
         connection.requestMethod = method
         connection.connectTimeout = connectTimeout.inWholeMilliseconds.toInt()
         connection.readTimeout = minOf(timeout, readTimeout).inWholeMilliseconds.toInt()

@@ -38,6 +38,11 @@ struct HTTPClientTests {
         return (client, { await server.stop() })
     }
 
+    /// 这台 Mac 开着系统代理时也直连对端
+    @Test func theSystemProxyIsIgnored() {
+        #expect(HTTPClient.makeConfiguration().connectionProxyDictionary?.isEmpty == true)
+    }
+
     @Test func a2xxReplyIsDecoded() async throws {
         let (client, stop) = try await serving()
         defer { Task { await stop() } }

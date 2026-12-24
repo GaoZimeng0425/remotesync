@@ -17,6 +17,12 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.net.URL
 import java.nio.file.Files
 
@@ -55,6 +61,23 @@ class HTTPClientTest {
             checkNotNull(started.port),
             headers = { mapOf("Authorization" to "Bearer $token", "X-Thing" to "1") },
         )
+    }
+
+    /** 这台设备设了代理时也直连对端 */
+    @Test
+    fun theSystemProxyIsIgnored() {
+        val client = runBlocking { serving() }
+        val original = ProxySelector.getDefault()
+        ProxySelector.setDefault(object : ProxySelector() {
+            // 端口 1 上没人听，走了代理就连不上
+            override fun select(uri: URI) = listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 1)))
+            override fun connectFailed(uri: URI, address: SocketAddress, error: IOException) = Unit
+        })
+        try {
+            assertEquals(Thing("7"), runBlocking { client.json<Thing>("GET", "/v1/things") })
+        } finally {
+            ProxySelector.setDefault(original)
+        }
     }
 
     @Test
