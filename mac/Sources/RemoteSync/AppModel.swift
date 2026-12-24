@@ -67,13 +67,14 @@ final class AppModel {
         didSet { if sendBadge.openedConversation(selectedPeerID) { setDockBadge(nil) } }
     }
     private(set) var tailscale: TailscaleStatus?
-    private(set) var tailscaleError: String?
-    /// 飞连方式下每台对端上一轮通没通（SPEC §5.5），由打招呼每一轮刷新
+    /// 这台设备此刻的全部地址。设置页、二维码看它，和 tailscale 一起刷新
+    private(set) var ownAddresses: [OwnAddress]
+    /// 上一轮打招呼问过的对端通没通（SPEC §5.5），由打招呼每一轮刷新
     private(set) var linkPresence: [UUID: PeerPresence] = [:]
     /// 读本机的 Tailscale 状态。测试换成定死的，结果才不跟着真机变
     var readTailscale: () async throws -> TailscaleStatus = { try await TailscaleStatus.current() }
-    /// 读本机的网卡。测试换成定死的
-    var readInterfaces: () -> LocalInterfaces = { SystemInterfaces().read() }
+    /// 读本机的网卡。发请求、应答对方时在别的线程上现读
+    private let interfaces: @Sendable () -> LocalInterfaces
     /// 侧栏状态点的刷新间隔
     var tailscalePollInterval = Duration.seconds(30)
     var isAddingPeer = false
@@ -120,22 +121,30 @@ final class AppModel {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     }
 
-    init(paths: AppPaths, notifications: NotificationCenter = .default) {
+    /// [interfaces] 只在测试里换成定死的，结果才不跟着真机变
+    init(
+        paths: AppPaths, notifications: NotificationCenter = .default,
+        interfaces: @escaping @Sendable () -> LocalInterfaces = { SystemInterfaces().read() }
+    ) {
         self.paths = paths
         self.notifications = notifications
+        self.interfaces = interfaces
+        ownAddresses = interfaces().ownAddresses
+        let addressesNow: @Sendable () -> [String] = { interfaces().ownAddresses.map(\.address) }
         try? paths.prepare()
         config = ConfigStore(fileURL: paths.configFile, fallbackDeviceName: Self.computerName())
         peers = PeerStore(fileURL: paths.peersFile)
         messages = MessageStore(fileURL: paths.messagesFile)
-        // 准入和归因都在别的线程上读快照，不能把主线程隔离的 config 塞进 @Sendable 闭包。
+        // 归因在别的线程上读快照，不能把主线程隔离的 config 塞进 @Sendable 闭包。
         // bearer 是随 config 一起更新的令牌快照，ownToken 每次发请求时读它此刻的值
         let bearer = config.bearer
         // 闭包要抓的是这个盒子，不是还没初始化完的自己
         let linkEntry = entry
-        // 发消息、取截图和打招呼共用同一份按对端缓存的客户端，不每轮每台新建 URLSession
-        let clients = PeerClientCache(ownToken: { bearer.value })
+        // 发消息、取截图和打招呼共用同一份客户端，会话和挑地址的记忆也就是同一份
+        let clients = PeerClientCache(ownToken: { bearer.value }, routes: PeerRoutes(ownAddresses: addressesNow))
         sender = Sender(peers: peers, messages: messages, link: { linkEntry.link() }, clients: clients)
         service = ReceiveService(config: config, peers: peers, messages: messages, paths: paths)
+        service.ownAddresses = addressesNow
         pairing = PairingCoordinator()
         screenshots = ScreenshotPicker(
             list: { peer in try await clients.client(for: peer).screenshots() },
@@ -145,11 +154,11 @@ final class AppModel {
         )
         announcer = Announcer(
             peers: peers,
-            currentAddress: { await linkEntry.link().ownAddress() },
-            probesEveryRound: { linkEntry.link().announcesEveryRound },
+            currentAddresses: addressesNow,
+            needsProbe: { linkEntry.link().needsProbe($0) },
             client: { clients.client(for: $0) }
         )
-        diagnosisProbes = .live(ownToken: { bearer.value })
+        diagnosisProbes = .live(ownToken: { bearer.value }, ownAddresses: addressesNow)
         selectedPeerID = peers.peers.first?.id
         soundAndBounce = {
             NSApp.requestUserAttention(.informationalRequest)
@@ -170,19 +179,16 @@ final class AppModel {
         }
         activationToken = ObserverToken { notifications.removeObserver(activation) }
         // 到这里成员都齐了，才能把自己交给闭包
-        entry.fill { [mode = config.mode, weak self] in self?.networkLink(for: mode.current) ?? TailscaleLink() }
+        entry.fill { [weak self] in self?.link ?? NetworkLink() }
     }
 
-    /// 此刻的链路：本机的地址、对端的在线状态、发不出去和诊断时能确切知道的原因，都问它（SPEC §4「链路」）。
-    /// 它读的是设置里的连接方式，所以界面在 body 里问它，换了方式就会重画
-    var link: any NetworkLink { networkLink(for: config.config.connectionMode) }
-
-    /// 按 [mode] 挑链路。几个读取口都在主线程上，链路在别的线程上被问时跳回去读
-    nonisolated private func networkLink(for mode: ConnectionMode) -> any NetworkLink {
-        mode.link(
-            tailscale: { [weak self] in try await self?.readTailscaleForNetworkLink() },
+    /// 此刻的链路：对端的在线状态、发不出去和诊断时能确切知道的原因，都问它（SPEC §4「链路」）。
+    /// 读 Tailscale 的口在主线程上，链路在别的线程上被问时跳回去读
+    nonisolated var link: NetworkLink {
+        NetworkLink(
+            read: { [weak self] in try await self?.readTailscaleForNetworkLink() },
             lastKnown: { [weak self] in self?.tailscale },
-            interfaces: { [weak self] in self?.readInterfaces() ?? LocalInterfaces(entries: []) },
+            interfaces: interfaces,
             lastRound: { [weak self] in self?.linkPresence ?? [:] }
         )
     }
@@ -208,7 +214,7 @@ final class AppModel {
         sender.requeueInterrupted()
         await restartServer()
         await startControlServer()
-        await refreshTailscale()
+        await refreshNetworks()
         startTailscalePolling()
         announcer.start()
     }
@@ -219,10 +225,9 @@ final class AppModel {
         if let server {
             await server.stop()
         }
-        let mode = config.mode
         let server = HTTPServer(
             routes: service.routes,
-            options: .init(port: config.config.port, incomingDirectory: paths.incomingDirectory, bearer: config.bearer, admission: { mode.current.network })
+            options: .init(port: config.config.port, incomingDirectory: paths.incomingDirectory, bearer: config.bearer, admission: { NetworkAdmission.anyLink })
         )
         self.server = server
         do {
@@ -262,54 +267,48 @@ final class AppModel {
 
     // MARK: - 设备
 
-    /// 配对二维码的内容（SPEC §3.6）：主机是这台设备在当前这种网上的地址
+    /// 配对二维码的内容（SPEC §3.6）：这台设备此刻的全部地址。一个都没有是 nil
     var pairCode: PairCode? {
-        guard let host = link.pairHost else { return nil }
-        return PairCode(host: host, port: config.config.port, deviceName: config.config.deviceName)
+        let hosts = ownAddresses.map(\.address)
+        guard let first = hosts.first else { return nil }
+        return PairCode(host: first, port: config.config.port, deviceName: config.config.deviceName, hosts: hosts)
     }
 
-    /// 刷新设备列表（SPEC §1、§5.5）。读不读、读不了怎么说，由链路决定；飞连没有设备列表，上一份 Tailscale 的记录也一并清掉
-    func refreshTailscale() async {
-        switch await link.devices() {
-        case .list(let status):
-            tailscale = status
-            tailscaleError = nil
-        case .none:
-            tailscale = nil
-            tailscaleError = nil
-        case .unreadable(let message):
-            tailscale = nil
-            tailscaleError = message
-        }
+    /// Tailscale 网络里的设备（SPEC §1）。本机没连着，或者读不出来是 nil
+    var tailnetDevices: [TailscaleDevice]? {
+        tailscale.flatMap { $0.isRunning ? $0.peers : nil }
     }
 
-    /// 侧栏每一行状态点的判断（SPEC §5.5）：Tailscale 看上一次读到的状态，飞连看打招呼的上一轮
+    /// 重读本机的地址和 Tailscale 的状态（SPEC §1、§5.5）。读不出 Tailscale 不算错，只是没有设备列表
+    func refreshNetworks() async {
+        ownAddresses = interfaces().ownAddresses
+        tailscale = try? await readTailscale()
+    }
+
+    /// 侧栏每一行状态点的判断（SPEC §5.5）
     func presence(for peer: Peer) -> PeerPresence { link.presence(of: peer) }
 
-    /// 靠打招呼判在线状态的网，现在就探一轮，切过去时状态点不用等到下一个 30 秒（SPEC §5.5）
-    func refreshLinks() async {
-        guard link.announcesEveryRound else { return }
-        await announcer.announceOnce()
-    }
+    /// 侧栏每一行渠道图标的判断（SPEC §5.5）
+    func channel(for peer: Peer) -> PeerChannel? { link.channel(of: peer) }
 
     private var tailscalePollingTask: Task<Void, Never>?
     private var tailscaleActiveObserver: (any NSObjectProtocol)?
 
-    /// 每 30 秒和回到前台时各读一次 Tailscale。已经在跑时再调不重复起
+    /// 每 30 秒和回到前台时各读一次本机的地址和 Tailscale。已经在跑时再调不重复起
     func startTailscalePolling() {
         guard tailscalePollingTask == nil else { return }
         tailscalePollingTask = Task { [weak self] in
             while !Task.isCancelled, let self {
                 do { try await Task.sleep(for: self.tailscalePollInterval) } catch { break }
-                await self.refreshTailscale()
+                await self.refreshNetworks()
             }
         }
         tailscaleActiveObserver = notifications.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                await self?.refreshTailscale()
-                await self?.refreshLinks()
+                await self?.refreshNetworks()
+                await self?.announcer.probe()
             }
         }
     }
@@ -330,12 +329,13 @@ final class AppModel {
         }
         do {
             let stored = try await PeerClient.initiate(
-                host: host, port: port, announcing: config.config, platform: platform, addresses: addresses, peers: peers
+                host: host, port: port, announcing: config.config, ownAddresses: interfaces().ownAddresses.map(\.address),
+                platform: platform, addresses: addresses, peers: peers
             )
             selectedPeerID = stored.id
             return (true, nil)
         } catch {
-            return (false, await FailureText.describe(error, host: host, link: link))
+            return (false, await FailureText.describe(error, hosts: [host], link: link))
         }
     }
 
@@ -562,16 +562,6 @@ final class AppModel {
         updateSetting { $0.arrivalSoundAndBounce = on }
     }
 
-    var connectionMode: ConnectionMode { config.config.connectionMode }
-
-    /// 换连接方式立刻生效：准入读的是快照，不用重启接收服务（SPEC §3.1）
-    func setConnectionMode(_ mode: ConnectionMode) -> String? {
-        let failure = updateSetting { $0.connectionMode = mode }
-        // 切到飞连就先探一轮，状态点不用等到下一个 30 秒
-        if failure == nil { Task { await refreshLinks() } }
-        return failure
-    }
-
     /// 设置里的开关落盘，存不下来时回一句给用户看的话
     private func updateSetting(_ edit: (inout LocalConfig) -> Void) -> String? {
         do {
@@ -742,8 +732,8 @@ private final class ObserverToken: @unchecked Sendable {
 
 /// 先把入口交给 Sender 和取截图，AppModel 初始化完了再填上真的链路
 private final class LinkEntry: Sendable {
-    private let entry: Mutex<@Sendable () -> any NetworkLink> = Mutex({ TailscaleLink() })
+    private let entry: Mutex<@Sendable () -> NetworkLink> = Mutex({ NetworkLink() })
 
-    func fill(_ entry: @escaping @Sendable () -> any NetworkLink) { self.entry.withLock { $0 = entry } }
-    func link() -> any NetworkLink { entry.withLock { $0 }() }
+    func fill(_ entry: @escaping @Sendable () -> NetworkLink) { self.entry.withLock { $0 = entry } }
+    func link() -> NetworkLink { entry.withLock { $0 }() }
 }

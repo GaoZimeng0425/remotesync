@@ -14,7 +14,6 @@ import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.Receipt
 import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.NetworkLink
-import dev.local.remotesync.data.TailscaleLink
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.net.ErrorResponse
@@ -50,8 +49,7 @@ class EndToEndTest {
     }
 
     /** 这台机器连没连上各处不一样，用例里定死，说法才不随机器变 */
-    /** 本机链路默认是连着的 Tailscale；要换就传 [link] */
-    private fun senderOf(h: Harness, link: () -> NetworkLink = { TailscaleLink { connectedLinks } }) = Sender(
+    private fun senderOf(h: Harness, link: NetworkLink = connectedLink) = Sender(
         h.peers, h.messages, h.paths, scope,
         ownToken = { h.config.config.token },
         link = link,
@@ -70,10 +68,10 @@ class EndToEndTest {
             pairing.await()
             val peerB = host.peers.peers.value.first()
 
-            senderOf(host) { TailscaleLink { disconnectedLinks } }.sendText("回信", peerB.id)
+            senderOf(host, disconnectedLink).sendText("回信", peerB.id)
             val reply = host.messages.all.first { it.direction == MessageDirection.SENT }
             waitUntil { settled(host.messages, reply.id) }
-            assertEquals("这台设备没有连上 Tailscale。请先打开 Tailscale 再重试", host.messages.sent(reply.id)!!.error)
+            assertEquals("这台设备没有连上网络。请先打开 Tailscale、飞连，或者连上一个局域网再重试", host.messages.sent(reply.id)!!.error)
         } finally {
             host.stop()
             host.cleanup()
@@ -124,7 +122,7 @@ class EndToEndTest {
             senderOf(host).sendText("回信", peerB.id)
             val reply = host.messages.all.first { it.direction == MessageDirection.SENT }
             waitUntil { settled(host.messages, reply.id) }
-            assertEquals("无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线", host.messages.sent(reply.id)!!.error)
+            assertEquals("无法连接到对方设备，请确认对方已打开 RemoteSync，并且两台设备连着同一个网络", host.messages.sent(reply.id)!!.error)
         } finally {
             host.stop()
             host.cleanup()

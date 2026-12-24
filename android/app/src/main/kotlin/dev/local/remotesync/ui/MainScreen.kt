@@ -52,6 +52,7 @@ import androidx.navigation.compose.rememberNavController
 import dev.local.remotelink.core.HostName
 import dev.local.remotesync.OpenRequest
 import dev.local.remotesync.data.Message
+import dev.local.remotesync.data.PairCode
 import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageKind
 import dev.local.remotesync.data.MessageState
@@ -64,15 +65,16 @@ private object Routes {
     const val DEVICES = "devices"
     const val HOME = "home"
     const val ADD = "add"
-    const val ADD_WITH_CODE = "add?host={host}&port={port}&name={name}"
+    const val ADD_WITH_CODE = "add?host={host}&port={port}&hosts={hosts}&name={name}"
     const val SCAN = "scan"
     const val SETTINGS = "settings"
     fun chat(peerId: String) = "chat/$peerId"
 
     /** 路由参数会被当 URL 解析，中文和特殊字符要先编码 */
-    fun add(host: String, port: Int, name: String?): String = buildString {
-        append("add?host=${Uri.encode(host)}&port=$port")
-        if (name != null) append("&name=${Uri.encode(name)}")
+    fun add(code: PairCode): String = buildString {
+        append("add?host=${Uri.encode(code.host)}&port=${code.port}")
+        if (code.hosts.isNotEmpty()) append("&hosts=${Uri.encode(code.hosts.joinToString(","))}")
+        code.deviceName?.let { append("&name=${Uri.encode(it)}") }
     }
 }
 
@@ -285,6 +287,7 @@ private fun NavGraphBuilder.secondaryRoutes(nav: NavHostController, viewModel: A
             scannedHost = entry.arguments?.getString("host"),
             scannedPort = entry.arguments?.getString("port")?.toIntOrNull(),
             scannedName = entry.arguments?.getString("name"),
+            scannedHosts = entry.arguments?.getString("hosts")?.split(",").orEmpty(),
         )
     }
     composable(Routes.SCAN) {
@@ -292,7 +295,7 @@ private fun NavGraphBuilder.secondaryRoutes(nav: NavHostController, viewModel: A
             onBack = { nav.popBackStack() },
             // 换掉栈里的添加页：配对成功时配一次回退就够了
             onScanned = { code ->
-                nav.navigate(Routes.add(code.host, code.port, code.deviceName)) {
+                nav.navigate(Routes.add(code)) {
                     popUpTo(Routes.ADD_WITH_CODE) { inclusive = true }
                 }
             },

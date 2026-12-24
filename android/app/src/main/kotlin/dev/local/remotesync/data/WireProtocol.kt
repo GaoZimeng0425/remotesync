@@ -14,6 +14,8 @@ data class InfoResponse(
     @SerialName("protocol") val protocolVersion: Int = PROTOCOL_VERSION,
     val deviceName: String,
     val port: Int,
+    /** 这台设备此刻的全部地址。后加的字段，旧版本不带，是空的（SPEC §3.3） */
+    val addresses: List<String> = emptyList(),
 ) {
     companion object {
         const val APP_NAME = "remotesync"
@@ -26,6 +28,8 @@ data class PairRequest(
     val deviceName: String,
     val port: Int,
     val token: String,
+    /** 后加的字段，旧版本不带，是空的 */
+    val addresses: List<String> = emptyList(),
 )
 
 @Serializable
@@ -33,6 +37,8 @@ data class PairResponse(
     val deviceName: String,
     val port: Int,
     val token: String,
+    /** 后加的字段，旧版本不带，是空的 */
+    val addresses: List<String> = emptyList(),
 )
 
 @Serializable

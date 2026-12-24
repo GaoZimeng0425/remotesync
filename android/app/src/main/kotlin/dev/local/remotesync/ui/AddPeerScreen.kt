@@ -34,9 +34,10 @@ fun AddPeerScreen(
     scannedHost: String?,
     scannedPort: Int?,
     scannedName: String?,
+    /** 配对码里对方的全部地址，手填进来的是空的 */
+    scannedHosts: List<String> = emptyList(),
 ) {
     var host by rememberSaveable { mutableStateOf(scannedHost ?: "") }
-    val link by viewModel.networkLink.collectAsStateWithLifecycle()
     var port by rememberSaveable { mutableStateOf(scannedPort?.toString() ?: LocalConfig.DEFAULT_PORT.toString()) }
     val error by viewModel.pairingFailure.collectAsStateWithLifecycle()
     val busy by viewModel.pairingInProgress.collectAsStateWithLifecycle()
@@ -48,7 +49,7 @@ fun AddPeerScreen(
         val port = scannedPort
         if (host != null && port != null && !autoPaired) {
             autoPaired = true
-            viewModel.pair(host, port)
+            viewModel.pair(host, port, scannedHosts)
         }
     }
 
@@ -80,7 +81,7 @@ fun AddPeerScreen(
             )
             SectionHeader("或手动输入")
             Text(
-                link.manualAddressHint,
+                "填对方 RemoteSync 设置里显示的地址，选一种两台设备都连着的网。",
                 style = Type.note,
                 color = Palette.textSecondary,
             )
@@ -95,7 +96,8 @@ fun AddPeerScreen(
             error?.let { Text(it, style = Type.note, color = Palette.error) }
             PrimaryButton(
                 if (busy) "等待对方确认…" else "发起配对",
-                { viewModel.pair(host, port.toIntOrNull() ?: 0) },
+                // 扫来的地址改过了就只用改成的那个
+                { viewModel.pair(host, port.toIntOrNull() ?: 0, if (host == scannedHost) scannedHosts else emptyList()) },
                 Modifier.fillMaxWidth(),
                 enabled = !busy && AddressInput.problem(host, port.toIntOrNull() ?: 0) == null,
                 leading = { tint ->

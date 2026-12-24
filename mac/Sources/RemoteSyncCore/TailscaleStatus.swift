@@ -34,6 +34,9 @@ public struct TailscaleStatus: Sendable {
     /// 本机 Tailscale 后端的状态，`Running` 才是连着。旧版本的输出里没有这个键
     public var backendState: String? = nil
 
+    /// 本机连着 Tailscale
+    public var isRunning: Bool { FailureText.localTrouble(backendState: backendState) == nil }
+
     /// 按 IP 找设备（配对时把来源 IP 换成 MagicDNS 名用）
     public func device(address: String) -> TailscaleDevice? {
         ([selfDevice] + peers).first { device in

@@ -95,9 +95,9 @@ import Testing
     @Test func aSourceTheNetworkDoesNotAdmitIs403InItsOwnWords() async throws {
         let calls = Calls()
         let table = serving(calls)
-        let response = await table.handle(knock(from: "100.64.1.1"), admission: ConnectionMode.feilian.network)
+        let response = await table.handle(knock(from: "8.8.8.8"))
         #expect(response.status == 403)
-        #expect(try error(response).message == "只接受来自飞连或局域网的连接")
+        #expect(try error(response).message == "只接受来自 Tailscale、飞连或局域网的连接")
         #expect(calls.total == 0)
     }
 

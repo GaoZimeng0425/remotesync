@@ -1,5 +1,6 @@
 package dev.local.remotesync.data
 
+import dev.local.remotelink.core.NetAddress
 import dev.local.remotesync.net.Rejections
 import dev.local.remotesync.net.Rejection
 import java.io.IOException
@@ -48,7 +49,7 @@ sealed class SendFailure(detail: String) : Exception(detail) {
     /** 原因已经说清楚了的连接失败 */
     class Transport(val detail: String) : SendFailure(detail)
 
-    /** 连不上对方。说法要看这台设备连没连上 Tailscale，所以留着底层那一次异常，翻成话的时候再判 */
+    /** 连不上对方。说法要看这台设备连着哪些网，所以留着底层那一次异常，翻成话的时候再判 */
     class Unreachable(override val cause: IOException) : SendFailure("没能连上对方设备")
 
     /** 配对那头回了，但端口或令牌用不了 */
@@ -57,16 +58,16 @@ sealed class SendFailure(detail: String) : Exception(detail) {
 
 object FailureText {
     /**
-     * 把任意错误翻成一句给用户看的话。[host] 是对端记的地址。[link] 是本机此刻的链路，连接没走通时问它一句：
-     * 本机这种网没连上，它确切知道才说。没给链路就只按连接的几种情形说，说法照 Tailscale 的（SPEC §5.1）
+     * 把任意错误翻成一句给用户看的话。[hosts] 是对端能走的地址。[link] 是本机此刻的链路，连接没走通时问它一句：
+     * 本机没连上网，它确切知道才说。没给链路就只按连接的几种情形说（SPEC §5.1）
      */
-    fun describe(error: Throwable, host: String? = null, link: NetworkLink? = null): String = when (error) {
-        is SendFailure -> describe(error, host, link)
+    fun describe(error: Throwable, hosts: List<String> = emptyList(), link: NetworkLink? = null): String = when (error) {
+        is SendFailure -> describe(error, hosts, link)
         is ProtocolError -> error.message
-        else -> transport(error, host, link)
+        else -> transport(error, hosts, link)
     }
 
-    fun describe(failure: SendFailure, host: String? = null, link: NetworkLink? = null): String = when (failure) {
+    fun describe(failure: SendFailure, hosts: List<String> = emptyList(), link: NetworkLink? = null): String = when (failure) {
         is SendFailure.Rejected -> when (failure.code ?: codeForStatus(failure.status)) {
             "unauthorized" -> "配对已失效，请重新配对"
             "declined" -> "对方拒绝了配对"
@@ -77,7 +78,7 @@ object FailureText {
             else -> failure.message?.let { "对方拒绝了请求：$it" } ?: "对方拒绝了请求"
         }
         is SendFailure.Transport -> failure.detail
-        is SendFailure.Unreachable -> transport(failure.cause, host, link)
+        is SendFailure.Unreachable -> transport(failure.cause, hosts, link)
         is SendFailure.IncompleteReply -> failure.detail
     }
 
@@ -89,16 +90,15 @@ object FailureText {
     }
 
     /** 连接层面没走通。链路确切知道的原因优先；其余能确切分清的三件事说清楚：对方的名字解析不了、等回话等超时、连不上。别的不猜 */
-    private fun transport(error: Throwable, host: String?, link: NetworkLink?): String {
-        link?.trouble()?.let { return it }
-        val network = link?.inlineName ?: " Tailscale "
+    private fun transport(error: Throwable, hosts: List<String>, link: NetworkLink?): String {
+        link?.trouble(hosts)?.let { return it }
         val chain = generateSequence(error) { it.cause }.take(8).toList()
         if (chain.any { it is UnknownHostException }) {
-            val name = host?.let { "「$it」" }.orEmpty()
-            return "解析不了对方的名字$name。请确认这台设备的${network}已连接，再检查地址有没有填对"
+            val name = hosts.firstOrNull { NetAddress.parse(it) == null }?.let { "「$it」" }.orEmpty()
+            return "解析不了对方的名字$name。请确认这台设备的 Tailscale 已连接，再检查地址有没有填对"
         }
-        if (chain.any { it is SocketTimeoutException }) return "等待对方设备响应超时，请确认对方已打开 RemoteSync 且${network}在线"
-        if (chain.any { it is IOException }) return "无法连接到对方设备，请确认对方已打开 RemoteSync 且${network}在线"
+        if (chain.any { it is SocketTimeoutException }) return "等待对方设备响应超时，请确认对方已打开 RemoteSync，并且两台设备连着同一个网络"
+        if (chain.any { it is IOException }) return "无法连接到对方设备，请确认对方已打开 RemoteSync，并且两台设备连着同一个网络"
         val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
         return "发送失败：$detail"
     }

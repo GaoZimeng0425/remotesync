@@ -98,7 +98,7 @@ private final class SilentPeer: @unchecked Sendable {
         return Env(
             receiver: receiver,
             server: server,
-            sender: Sender(peers: peers, messages: messages, link: { TailscaleLink(read: { nil }) }),
+            sender: Sender(peers: peers, messages: messages, link: { NetworkLink.offTheMap }),
             peers: peers,
             messages: messages,
             peer: peer

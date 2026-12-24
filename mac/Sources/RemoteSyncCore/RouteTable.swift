@@ -57,7 +57,11 @@ public struct RouteTable: Sendable {
         guard let host = request.remoteHost, admission.admits(host) else {
             return .error(admission.rejection)
         }
-        let remote = RemoteHost(address: host, senderToken: request.headers["x-remotesync-from"].map(Tokens.normalize))
+        let remote = RemoteHost(
+            address: host,
+            senderToken: request.headers["x-remotesync-from"].map(Tokens.normalize),
+            reportedAddresses: request.headers["x-remotesync-addresses"]?.split(separator: ",").map(String.init)
+        )
         guard let route = match(method: request.method, path: request.path) else { return .error(failures.notFound) }
         do {
             if route.requiresToken {

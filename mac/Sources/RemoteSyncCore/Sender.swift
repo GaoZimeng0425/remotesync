@@ -17,8 +17,8 @@ public final class Sender {
     private let clients: PeerClientCache
     /// 还在路上的上传的把手，取消发送时按消息 ID 找到它停掉
     private var uploads: [UUID: UploadHandle] = [:]
-    /// 此刻的链路，发不出去时问它是谁没连上（SPEC §5.1）。默认是 Tailscale 的链路、真读系统；测试里换成定死的
-    private let link: @Sendable () -> any NetworkLink
+    /// 此刻的链路，发不出去时问它是谁没连上（SPEC §5.1）。默认真读系统，测试里换成定死的
+    private let link: @Sendable () -> NetworkLink
 
     /// 一条消息有了结果（送达或失败）时叫一次。取消发送的消息已经不在库里，不算
     public var onSettled: ((Message, DeliveryState) -> Void)?
@@ -28,7 +28,7 @@ public final class Sender {
         peers: PeerStore,
         messages: MessageStore,
         ownToken: @escaping @Sendable () -> String = { "" },
-        link: @escaping @Sendable () -> any NetworkLink = { TailscaleLink() },
+        link: @escaping @Sendable () -> NetworkLink = { NetworkLink() },
         clients: PeerClientCache? = nil
     ) {
         self.peers = peers
@@ -133,7 +133,7 @@ public final class Sender {
         } catch {
             // 消息被取消后已经不在库里：迟到的失败不标，也不去问 Tailscale
             if messages.find(id: message.id) != nil {
-                let reason = await reason(for: error, host: peer.host)
+                let reason = await reason(for: error, hosts: peer.candidates)
                 mark(message, .failed(message: reason))
             }
         }
@@ -141,8 +141,8 @@ public final class Sender {
     }
 
     /// 发不出去时问一下链路，能说准是本机没连上还是对方不在线
-    private func reason(for error: any Error, host: String) async -> String {
-        await FailureText.describe(error, host: host, link: link())
+    private func reason(for error: any Error, hosts: [String]) async -> String {
+        await FailureText.describe(error, hosts: hosts, link: link())
     }
 
     /// internal 是给单测用的。以库里的为准：取消发送有一条很窄的窗口，上传刚完、记录已被删，这时它还会被叫到，什么都不该发生

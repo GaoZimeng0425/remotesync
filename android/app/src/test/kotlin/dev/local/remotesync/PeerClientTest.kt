@@ -1,9 +1,8 @@
 package dev.local.remotesync
 
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.newId
-import dev.local.remotesync.data.network
+import dev.local.remotesync.data.anyLink
 import dev.local.remotesync.net.Endpoint
 import dev.local.remotesync.net.PeerClient
 import dev.local.remotesync.net.ReceiveServer
@@ -34,7 +33,7 @@ class PeerClientTest {
         val routes = RouteTable.build(authorize = { true }) {
             route("GET", Endpoint.INFO.path, requiresToken = false) { _, _ -> Response(200, emptyMap(), "不是 JSON".toByteArray()) }
         }.build()
-        val started = ReceiveServer({ 0 }, routes, File(root, "incoming").apply { mkdirs() }, admission = { ConnectionMode.Tailscale.network })
+        val started = ReceiveServer({ 0 }, routes, File(root, "incoming").apply { mkdirs() }, admission = { anyLink })
         runBlocking { started.start() }
         server = started
         val client = PeerClient(Peer(newId(), "x", "127.0.0.1", checkNotNull(started.port), ""), ownToken = "x")

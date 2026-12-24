@@ -1,5 +1,6 @@
 package dev.local.remotesync
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,33 +45,11 @@ class ArchitectureTest {
         assertTrue(leaks.joinToString("\n"), leaks.isEmpty())
     }
 
-    /** 连接方式是设置里的东西：它的定义、两个登记处（挑网的 `ConnectionMode.network` 和挑链路的 `.link`，都在 NetworkLink 里）、
-     *  存它的地方和选它的界面，只许在这几处出现 */
-    private val modeBelongsIn =
-        listOf(
-            "data/ConnectionMode", "data/NetworkLink", "data/SettingsStore",
-            // 界面模型只是把设置里的连接方式转给设置页，自己不分叉
-            "ui/AppViewModel", "ui/SettingsScreen",
-        )
-
-    /** 其余还在按连接方式分叉的文件。每清掉一处就从这里删一行，空了就是全部收进了网络的类型 */
-    private val stillBranchingOnMode = emptyList<String>()
-
-    private fun filesMentioningTheMode(): List<String> = sources.filter { mentions(it.second, "ConnectionMode") }.map { it.first }
-
-    /** 加一种网不该去改别的文件 */
+    /** 具体是哪种网，只有登记处认得。加一种网不该去改别的文件 */
     @Test
-    fun theConnectionModeAppearsOnlyWhereItBelongs() {
-        val allowed = modeBelongsIn + stillBranchingOnMode
-        val elsewhere = filesMentioningTheMode().filter { it !in allowed }
-        assertTrue("这些文件按连接方式分叉，但不在名单里：$elsewhere", elsewhere.isEmpty())
-    }
-
-    /** 名单里的每一行都得还在分叉，不然这一行是过期的 */
-    @Test
-    fun everyListedFileStillBranches() {
-        val stale = stillBranchingOnMode.filterNot { it in filesMentioningTheMode() }
-        assertTrue("这些文件已经不按连接方式分叉了，从名单里删掉：$stale", stale.isEmpty())
+    fun theKindOfNetworkIsToldApartOnlyWhereItBelongs() {
+        val kind = Regex("\\b(?:LinkKind|PeerChannel)\\.[A-Z_]+\\b")
+        assertEquals(listOf("data/NetworkLink"), sources.filter { kind.containsMatchIn(it.second) }.map { it.first })
     }
 
     /** 守卫数的是代码里的提到：字符串和注释里出现的名字不算，字符串模板里的表达式才算。

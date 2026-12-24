@@ -49,6 +49,17 @@ class PairCodeTest {
         assertEquals("高子蒙的MacBook Pro", scanned.code.deviceName)
     }
 
+    /** 和 Mac 出码测的是同一个字面量。不能用的地址跳过，写坏了就只用 host，旧码没有这个键 */
+    @Test
+    fun severalAddressesComeFromHosts() {
+        val golden = """{"app":"remotesync","kind":"pair","protocol":1,"host":"100.119.43.15","port":57290,"hosts":["100.119.43.15","192.168.1.5"],"deviceName":"Mac"}"""
+        assertEquals(listOf("100.119.43.15", "192.168.1.5"), readScanned(golden).code.hosts)
+        assertEquals(listOf("192.168.1.5"), readScanned(pairJson(extra = """"hosts":["8.8.8.8",5,"192.168.1.5"]""")).code.hosts)
+        for (extra in listOf("", """"hosts":"192.168.1.5"""", """"hosts":[]""")) {
+            assertEquals(emptyList<String>(), readScanned(pairJson(extra = extra)).code.hosts)
+        }
+    }
+
     @Test
     fun deviceNameKeepsEscapedCharacters() {
         val scanned = readScanned(pairJson(deviceName = "\"说\\\"你好\\\"\\\\路径\""))

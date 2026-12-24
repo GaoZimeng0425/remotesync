@@ -38,10 +38,13 @@ public struct RemoteHost: Sendable, Hashable {
     public var address: String
     /// 请求头 `X-RemoteSync-From`，发送方自己的令牌；没带是 nil（SPEC §3.1）
     public var senderToken: String?
+    /// 请求头 `X-RemoteSync-Addresses`，发送方自己报的全部地址，原样没验过；没带是 nil（SPEC §3.1）
+    public var reportedAddresses: [String]?
 
-    public init(address: String, senderToken: String? = nil) {
+    public init(address: String, senderToken: String? = nil, reportedAddresses: [String]? = nil) {
         self.address = address
         self.senderToken = senderToken
+        self.reportedAddresses = reportedAddresses
     }
 }
 

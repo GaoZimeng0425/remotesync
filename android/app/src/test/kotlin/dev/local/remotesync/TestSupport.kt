@@ -1,11 +1,12 @@
 package dev.local.remotesync
 
 import dev.local.remotelink.core.AccessToken
+import dev.local.remotelink.core.LocalInterface
+import dev.local.remotelink.core.LocalInterfaces
+import dev.local.remotelink.core.NetAddress
 import dev.local.remotesync.data.Admission
 import dev.local.remotesync.data.AppPaths
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FileMeta
-import dev.local.remotesync.data.LinkAddresses
 import dev.local.remotesync.data.LocalConfig
 import dev.local.remotesync.data.LocalConfigSource
 import dev.local.remotesync.data.Message
@@ -13,11 +14,12 @@ import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageArchive
 import dev.local.remotesync.data.MessageState
 import dev.local.remotesync.data.PairRequest
+import dev.local.remotesync.data.NetworkLink
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.PeerStore
 import dev.local.remotesync.data.ProtocolError
+import dev.local.remotesync.data.anyLink
 import dev.local.remotesync.data.newId
-import dev.local.remotesync.data.network
 import dev.local.remotesync.net.PairApprover
 import dev.local.remotesync.net.PairingCoordinator
 import dev.local.remotesync.net.ReceiveServer
@@ -50,11 +52,14 @@ val nobody: Admission = object : Admission {
     override val rejection = ProtocolError.ForbiddenNetwork("测试：一律不放行")
 }
 
-/** 本机既在 Tailscale 网段里，也有可用于飞连的私网地址。只关心「连着」的用例拿它当链路读到的网卡 */
-val connectedLinks = LinkAddresses(advertised = "192.168.58.204", tailscale = listOf("100.64.1.8"))
+/** 本机既连着 Tailscale，也在一个局域网里。只关心「连着」的用例拿它当链路 */
+val connectedLink = NetworkLink {
+    val entries = listOf("tun0" to "100.64.1.8", "wlan0" to "192.168.58.204")
+    LocalInterfaces(entries.map { (name, address) -> LocalInterface(name, checkNotNull(NetAddress.parse(address))) }, "wlan0")
+}
 
-/** 哪种网都不在：没有 Tailscale 网段的地址，也没有私网地址 */
-val disconnectedLinks = LinkAddresses(advertised = null, tailscale = emptyList())
+/** 哪种网都没连 */
+val disconnectedLink = NetworkLink { LocalInterfaces(emptyList(), null) }
 
 /** 与 SQLite 版语义一致：同一个 id 只留一条 */
 open class MemoryArchive : MessageArchive {
@@ -128,7 +133,7 @@ class Harness(deviceName: String = "接收方", messages: MemoryArchive = Memory
         discardLimit: Long = 16L shl 20,
         connectionIdle: Duration = 30.seconds,
         port: Int = 0,
-        admission: () -> Admission = { ConnectionMode.Tailscale.network },
+        admission: () -> Admission = { anyLink },
     ): ReceiveServer {
         // 端口默认传 0 由系统分配，免得和真实实例抢默认端口
         config.config = config.config.copy(port = port)

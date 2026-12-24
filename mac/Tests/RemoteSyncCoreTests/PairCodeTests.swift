@@ -12,6 +12,15 @@ import Testing
         #expect(code.json == Self.golden)
     }
 
+    /// 有几个地址时多写一个 hosts，旧版本不认识它，只用 host
+    static let goldenWithHosts = #"{"app":"remotesync","kind":"pair","protocol":1,"host":"100.119.43.15","port":57290,"hosts":["100.119.43.15","192.168.1.5"],"deviceName":"Mac"}"#
+
+    @Test func severalAddressesGoIntoHosts() {
+        let code = PairCode(host: "100.119.43.15", port: 57_290, deviceName: "Mac", hosts: ["100.119.43.15", "192.168.1.5"])
+        #expect(code.json == Self.goldenWithHosts)
+        #expect(PairCode(host: "100.119.43.15", port: 57_290, deviceName: "高子蒙的MacBook Pro", hosts: ["100.119.43.15"]).json == Self.golden)
+    }
+
     @Test func keepsRawChineseAndRoundTripsThroughJSONSerialization() throws {
         let name = "说\"你好\"\\路径"
         let code = PairCode(host: "100.119.43.15", port: 57_290, deviceName: name)

@@ -93,37 +93,27 @@ struct SettingsView: View {
                         model.revealReceivedFolder()
                     }
                 }
-                // 连接方式决定地址行显示什么，两行要挨着（SPEC §5.5）
-                Picker("连接方式", selection: Binding(
-                    get: { model.connectionMode },
-                    set: {
-                        if let failure = model.setConnectionMode($0) {
-                            message = failure
-                        }
-                    }
-                )) {
-                    ForEach(ConnectionMode.allCases, id: \.self) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                Text("选飞连时，两台设备都连着飞连，或者在同一个局域网里，就能互发。换过来以后要重新扫码配对一次。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                LabeledContent("这台 Mac 的地址") {
-                    HStack(spacing: 6) {
-                        Text(selfAddress)
+                if model.ownAddresses.isEmpty {
+                    LabeledContent("这台 Mac 的地址") {
+                        Text("没有可用的地址。请先打开 Tailscale、飞连，或者连上一个局域网。")
                             .foregroundStyle(.secondary)
-                        Button {
-                            Pasteboard.copy(selfAddress)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                        }
-                        .help("拷贝地址")
-                        .disabled(selfAddress.isEmpty)
                     }
                 }
-                Text("在 Android 设备的 RemoteSync 里「添加设备」时填这个地址。")
+                ForEach(model.ownAddresses, id: \.kind) { own in
+                    LabeledContent("这台 Mac 的地址 · \(own.kind.title)") {
+                        HStack(spacing: 6) {
+                            Text(own.address)
+                                .foregroundStyle(.secondary)
+                            Button {
+                                Pasteboard.copy(own.address)
+                            } label: {
+                                Image(systemName: "doc.on.doc")
+                            }
+                            .help("拷贝地址")
+                        }
+                    }
+                }
+                Text("两台设备有一种网相通就能互发，换网不用重新配对。局域网里没有加密，同一个网络里的人能看到内容。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -178,15 +168,13 @@ struct SettingsView: View {
         }
     }
 
-    private var selfAddress: String { model.link.shownAddress ?? "" }
-
     @State private var applyFailure: String?
 
     private func load() {
         deviceName = model.config.config.deviceName
         port = model.config.config.port
         launchAtLogin = model.launchAtLogin
-        Task { await model.refreshTailscale() }
+        Task { await model.refreshNetworks() }
     }
 
     private func apply() async {

@@ -26,8 +26,11 @@ class Request(
         }
 }
 
-/** 敲门的人：来源地址，和它在 `X-RemoteSync-From` 里自报的令牌。没带头是 null（SPEC §3.1） */
-class Remote(val address: String, val senderToken: String?)
+/**
+ * 敲门的人：来源地址，它在 `X-RemoteSync-From` 里自报的令牌，和在 `X-RemoteSync-Addresses` 里自报的全部地址，原样没验过。
+ * 没带头是 null（SPEC §3.1）
+ */
+class Remote(val address: String, val senderToken: String? = null, val reportedAddresses: List<String>? = null)
 
 /** 处理器抛出的、要按状态码回给对方的拒绝（SPEC §3.5）。连接层只认这一个，错误码由业务定义 */
 interface Rejection {

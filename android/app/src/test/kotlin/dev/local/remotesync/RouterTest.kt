@@ -1,7 +1,6 @@
 package dev.local.remotesync
 
 import dev.local.remotelink.core.AccessToken
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.InfoResponse
 import dev.local.remotesync.data.Message
@@ -17,7 +16,6 @@ import dev.local.remotesync.data.Receipt
 import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
-import dev.local.remotesync.data.network
 import dev.local.remotesync.net.Endpoint
 import dev.local.remotesync.net.ErrorResponse
 import dev.local.remotesync.net.PairingCoordinator
@@ -70,31 +68,20 @@ class RouterTest {
     private fun error(response: Response): String = Wire.decode<ErrorResponse>(response.body).error
 
     @Test
-    fun rejectsConnectionsFromOutsideTailscale() = runBlocking {
-        for (host in listOf("192.168.1.5", null)) {
+    fun rejectsSourcesOutsideTheThreeNetworks() = runBlocking {
+        for (host in listOf("8.8.8.8", null)) {
             val response = h.receiver.routes.handle(request("GET", Endpoint.INFO.path, token = h.config.config.token, host = host))
             assertEquals(403, response.status)
             assertEquals("forbidden_network", error(response))
         }
     }
 
-    /** 飞连方式下准入跟着换：私网进得来，Tailscale 网段进不来（SPEC §3.1、§6 第 48 条） */
+    /** 三种网的来源都进得来，卡在令牌那一步（SPEC §3.1、§6 第 48 条） */
     @Test
-    fun admissionFollowsTheConnectionMode() = runBlocking {
-        h.registerPeer("192.168.1.5")
-        val fromFeilian = h.receiver.routes.handle(
-            request("GET", Endpoint.INFO.path, token = h.config.config.token, host = "192.168.1.5"),
-            admission = ConnectionMode.Feilian.network,
-        )
-        assertEquals(200, fromFeilian.status)
-
-        val fromTailscaleSegment = h.receiver.routes.handle(
-            request("GET", Endpoint.INFO.path, token = h.config.config.token, host = "100.64.1.1"),
-            admission = ConnectionMode.Feilian.network,
-        )
-        assertEquals(403, fromTailscaleSegment.status)
-        assertEquals("forbidden_network", error(fromTailscaleSegment))
-        assertEquals("只接受来自飞连或局域网的连接", Wire.decode<ErrorResponse>(fromTailscaleSegment.body).message)
+    fun everyNetworkGetsToTheTokenCheck() = runBlocking {
+        for (host in listOf("100.64.1.1", "192.168.58.204")) {
+            assertEquals(host, 401, h.receiver.routes.handle(request("GET", Endpoint.INFO.path, token = null, host = host)).status)
+        }
     }
 
     @Test
@@ -190,8 +177,7 @@ class RouterTest {
         )
         val payload = TextPayload(newId(), "text", "换地址了", 1)
         val response = h.receiver.routes.handle(
-            request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload), host = "192.168.58.204", from = Harness.PEER_TOKEN),
-            admission = ConnectionMode.Feilian.network,
+            request("POST", Endpoint.MESSAGES.path, token = h.config.config.token, body = Wire.encode(payload), host = "192.168.58.204", from = Harness.PEER_TOKEN)
         )
         assertEquals(200, response.status)
         assertEquals("换地址了", h.messages.received(payload.id)!!.text)

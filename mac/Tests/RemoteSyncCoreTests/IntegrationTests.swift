@@ -70,11 +70,11 @@ import Testing
         // 甲 → 乙：甲按配对时记下的地址回信，乙没有在听，失败原因要能看懂
         let peerB = try #require(host.peers.peers.first)
         #expect(peerB.port == 1)
-        let senderA = Sender(peers: host.peers, messages: host.messages, link: { TailscaleLink(read: { nil }) })
+        let senderA = Sender(peers: host.peers, messages: host.messages, link: { NetworkLink.offTheMap })
         try senderA.sendText("回信", to: peerB.id)
         let reply = try #require(host.messages.messages.first { $0.direction == .sent })
         try await waitUntil { settled(host.messages, id: reply.id) }
-        #expect(state(host.messages, id: reply.id) == .failed(message: "无法连接到对方设备，请确认对方已打开 RemoteSync 且 Tailscale 在线"))
+        #expect(state(host.messages, id: reply.id) == .failed(message: "无法连接到对方设备，请确认对方已打开 RemoteSync，并且两台设备连着同一个网络"))
     }
 
     @Test func bothSidesRunServersAndExchange() async throws {
@@ -93,7 +93,7 @@ import Testing
         #expect(hostB.peers.peer(matchingAddress: "127.0.0.1")?.name == "甲")
         #expect(hostB.peers.peers[0].port == a.port)
 
-        let senderA = Sender(peers: hostA.peers, messages: hostA.messages, link: { TailscaleLink(read: { nil }) })
+        let senderA = Sender(peers: hostA.peers, messages: hostA.messages, link: { NetworkLink.offTheMap })
         try senderA.sendText("你好乙", to: peerB.id)
         let question = try #require(hostA.messages.messages.last)
         try await waitUntil { settled(hostA.messages, id: question.id) }
@@ -101,7 +101,7 @@ import Testing
         #expect(hostB.messages.messages.map(\.text) == ["你好乙"])
 
         let peerA = try #require(hostB.peers.peers.first)
-        let senderB = Sender(peers: hostB.peers, messages: hostB.messages, link: { TailscaleLink(read: { nil }) })
+        let senderB = Sender(peers: hostB.peers, messages: hostB.messages, link: { NetworkLink.offTheMap })
         try senderB.sendText("你好甲", to: peerA.id)
         try await waitUntil { hostA.messages.messages.count == 2 }
         try await waitUntil { settled(hostB.messages, id: hostB.messages.messages[0].id) }
@@ -125,7 +125,7 @@ import Testing
         try FileManager.default.setAttributes(
             [.modificationDate: Date(timeIntervalSince1970: 1_577_934_245)], ofItemAtPath: fileURL.path
         )
-        let senderA = Sender(peers: hostA.peers, messages: hostA.messages, link: { TailscaleLink(read: { nil }) })
+        let senderA = Sender(peers: hostA.peers, messages: hostA.messages, link: { NetworkLink.offTheMap })
         let id = try senderA.sendFile(at: fileURL, to: peerB.id)
         try await waitUntil { settled(hostA.messages, id: id) }
         #expect(state(hostA.messages, id: id) == .delivered)
@@ -150,10 +150,10 @@ import Testing
         try peersB.upsert(peerA)
         let asked = Box(0)
         let senderB = Sender(peers: peersB, messages: messagesB, link: {
-            TailscaleLink(read: {
+            NetworkLink(read: {
                 asked.value += 1
                 return nil
-            })
+            }, interfaces: { .homeLan })
         })
 
         try senderB.sendText("  带空白  ", to: peerA.id)
@@ -188,7 +188,7 @@ import Testing
         let peersB = PeerStore(fileURL: makeTempDirectory().appending(path: "p.json"))
         let peerA = Peer(name: "甲", host: "127.0.0.1", port: 1, token: AccessToken.generate())
         try peersB.upsert(peerA)
-        let senderB = Sender(peers: peersB, messages: messagesB, link: { TailscaleLink(read: { nil }) })
+        let senderB = Sender(peers: peersB, messages: messagesB, link: { NetworkLink.offTheMap })
         try senderB.sendText("等等我", to: peerA.id)
         let failed = try #require(messagesB.messages.first)
         try await waitUntil { settled(messagesB, id: failed.id) }

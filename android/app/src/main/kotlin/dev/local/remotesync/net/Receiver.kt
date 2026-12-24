@@ -16,6 +16,7 @@ import dev.local.remotesync.data.MessageState
 import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.PairResponse
 import dev.local.remotesync.data.Peer
+import dev.local.remotesync.data.PeerAddresses
 import dev.local.remotesync.data.PeerStore
 import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.Receipt
@@ -62,6 +63,9 @@ class Receiver(
     /** 每收到一条消息调用一次，界面用它提醒用户 */
     var onReceived: ((Message) -> Unit)? = null
 
+    /** 这台设备此刻的全部地址，写进 /v1/info 和配对的应答（SPEC §3.3）。由 Graph 接上 */
+    var ownAddresses: () -> List<String> = { emptyList() }
+
     /** 截图三个端点能不能用：设置里的开关开着，并且有读照片的权限。由 Graph 接上 */
     var screenshotsEnabled: () -> Boolean = { false }
 
@@ -74,27 +78,27 @@ class Receiver(
 
     /** 这台设备提供的端点（SPEC §3.2）。服务器收请求体和分派都看它 */
     val routes: RouteTable = RouteTable.build({ authorize(it) }, protocolRejections) {
-        route(Endpoint.INFO) { _, remote -> Response.json(Wire.encode(info(remote.senderToken, remote.address))) }
+        route(Endpoint.INFO) { _, remote -> Response.json(Wire.encode(info(remote))) }
         route(Endpoint.PAIR) { request, remote ->
-            Response.json(Wire.encode(pair(decodeBody<PairRequest>(request), remote.address)))
+            Response.json(Wire.encode(pair(decodeBody<PairRequest>(request), remote)))
         }
         route(Endpoint.MESSAGES) { request, remote ->
-            Response.json(Wire.encode(receiveText(decodeBody<TextPayload>(request), remote.senderToken, remote.address)))
+            Response.json(Wire.encode(receiveText(decodeBody<TextPayload>(request), remote)))
         }
         route(Endpoint.FILES) { request, remote ->
             val temporary = request.upload ?: throw ProtocolError.BadRequest("缺少文件内容")
             val meta = FileMeta.fromHeader(request.headers["x-remotesync-meta"] ?: "")
-            Response.json(Wire.encode(receiveFile(meta, temporary, remote.senderToken, remote.address)))
+            Response.json(Wire.encode(receiveFile(meta, temporary, remote)))
         }
         route(Endpoint.SCREENSHOTS) { _, remote ->
-            Response.json(Wire.encode(ScreenshotPage(recentScreenshots(remote.senderToken, remote.address))))
+            Response.json(Wire.encode(ScreenshotPage(recentScreenshots(remote))))
         }
         route(Endpoint.SCREENSHOT_THUMBNAIL) { request, remote ->
-            val bytes = screenshotThumbnail(screenshotId(request), remote.senderToken, remote.address) ?: throw ProtocolError.NotFound
+            val bytes = screenshotThumbnail(screenshotId(request), remote) ?: throw ProtocolError.NotFound
             Response(200, mapOf("content-type" to "image/jpeg", "content-length" to bytes.size.toString()), bytes)
         }
         route(Endpoint.SCREENSHOT_FETCH) { request, remote ->
-            Response.json(Wire.encode(fetchScreenshot(screenshotId(request), remote.senderToken, remote.address)))
+            Response.json(Wire.encode(fetchScreenshot(screenshotId(request), remote)))
         }
     }.build()
 
@@ -117,19 +121,19 @@ class Receiver(
     }
 
     /** 回本机信息。/v1/info 也要认对端（SPEC §3.1） */
-    fun info(fromToken: String?, remoteAddress: String): InfoResponse {
-        identify(fromToken, remoteAddress)
-        return InfoResponse(deviceName = config.config.deviceName, port = config.config.port)
+    fun info(remote: Remote): InfoResponse {
+        identify(remote)
+        return InfoResponse(deviceName = config.config.deviceName, port = config.config.port, addresses = ownAddresses())
     }
 
     fun authorize(token: String): Boolean =
         AccessToken.matches(Tokens.normalize(token), config.config.token)
 
     /** 认对端（SPEC §3.1）：先认 X-RemoteSync-From 里的令牌，认不出再按来源地址。两条路都不中就是 401 */
-    private fun identify(fromToken: String?, remoteAddress: String): Peer =
-        peers.identify(fromToken, remoteAddress) ?: throw ProtocolError.Unauthorized
+    private fun identify(remote: Remote): Peer =
+        peers.identify(remote) ?: throw ProtocolError.Unauthorized
 
-    suspend fun pair(request: PairRequest, remoteAddress: String): PairResponse {
+    suspend fun pair(request: PairRequest, remote: Remote): PairResponse {
         if (!pairing.tryLock()) throw ProtocolError.Busy
         try {
             if (!Tokens.looksValid(request.token) || request.port !in 1..65535 || request.deviceName.isBlank()) {
@@ -139,13 +143,13 @@ class Receiver(
             // 请求里的令牌和一条已有记录相同，就是配对过的设备换了地址（SPEC §3.4）：确认框要把新旧地址都说出来
             val known = peers.peerByToken(request.token)
             val approved = try {
-                withTimeout(pairTimeout) { approver.approve(request, remoteAddress, known) }
+                withTimeout(pairTimeout) { approver.approve(request, remote.address, known) }
             } catch (timeout: TimeoutCancellationException) {
                 throw ProtocolError.PairTimeout
             }
             if (!approved) throw ProtocolError.Declined
 
-            val address = HostName.canonical(remoteAddress)
+            val address = HostName.canonical(remote.address)
             peers.upsert(
                 Peer(
                     id = newId(),
@@ -153,24 +157,25 @@ class Receiver(
                     host = address,
                     port = request.port,
                     token = request.token,
-                    addresses = listOf(address),
+                    addresses = (listOf(address) + PeerAddresses.accepted(request.addresses)).distinct(),
                 )
             )
             return PairResponse(
                 deviceName = config.config.deviceName,
                 port = config.config.port,
                 token = config.config.token,
+                addresses = ownAddresses(),
             )
         } finally {
             pairing.unlock()
         }
     }
 
-    suspend fun receiveText(payload: TextPayload, fromToken: String?, remoteAddress: String): Receipt {
+    suspend fun receiveText(payload: TextPayload, remote: Remote): Receipt {
         if (!Ids.isUuid(payload.id)) throw ProtocolError.BadRequest("内容无法解析")
         if (payload.kind != "text" || payload.text.isEmpty()) throw ProtocolError.BadRequest("文字消息为空")
         // 先认对端再去重：被移除的设备即使重发旧消息也拿不到回执
-        val peer = identify(fromToken, remoteAddress)
+        val peer = identify(remote)
         val id = Ids.canonical(payload.id)
         messages.existingReceipt(id)?.let { return it }
         val message = Message(
@@ -187,9 +192,9 @@ class Receiver(
         return messages.existingReceipt(id) ?: message.receipt
     }
 
-    suspend fun receiveFile(meta: FileMeta, temporary: File, fromToken: String?, remoteAddress: String): Receipt {
+    suspend fun receiveFile(meta: FileMeta, temporary: File, remote: Remote): Receipt {
         meta.validate()
-        val peer = identify(fromToken, remoteAddress)
+        val peer = identify(remote)
         val id = Ids.canonical(meta.id)
         messages.existingReceipt(id)?.let { return it }
         val directory = File(paths.receivedDirectory, id)
@@ -220,20 +225,20 @@ class Receiver(
         return messages.existingReceipt(id) ?: message.receipt
     }
 
-    suspend fun recentScreenshots(fromToken: String?, remoteAddress: String): List<Screenshot> {
-        identify(fromToken, remoteAddress)
+    suspend fun recentScreenshots(remote: Remote): List<Screenshot> {
+        identify(remote)
         if (!screenshotsEnabled()) throw ProtocolError.ScreenshotsOff
         return screenshotSource?.recent().orEmpty()
     }
 
-    suspend fun screenshotThumbnail(id: String, fromToken: String?, remoteAddress: String): ByteArray? {
-        identify(fromToken, remoteAddress)
+    suspend fun screenshotThumbnail(id: String, remote: Remote): ByteArray? {
+        identify(remote)
         if (!screenshotsEnabled()) throw ProtocolError.ScreenshotsOff
         return screenshotSource?.thumbnail(id)
     }
 
-    suspend fun fetchScreenshot(id: String, fromToken: String?, remoteAddress: String): FetchResponse {
-        val peer = identify(fromToken, remoteAddress)
+    suspend fun fetchScreenshot(id: String, remote: Remote): FetchResponse {
+        val peer = identify(remote)
         if (!screenshotsEnabled()) throw ProtocolError.ScreenshotsOff
         val screenshot = screenshotSource?.find(id) ?: throw ProtocolError.NotFound
         val send = sendScreenshot ?: throw ProtocolError.InternalError("取截图没有准备好")

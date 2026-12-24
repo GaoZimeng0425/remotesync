@@ -2,7 +2,6 @@ package dev.local.remotesync
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.SettingsStore
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -19,21 +18,13 @@ class SettingsStoreTest {
     private val preferences
         get() = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    /** 旧版本存过 connection_mode，值写成什么都忽略，令牌不能跟着换掉 */
     @Test
-    fun `连接方式缺省是 Tailscale`() {
-        assertEquals(ConnectionMode.Tailscale, SettingsStore(context).connectionMode.value)
-    }
-
-    @Test
-    fun `设成飞连以后读出来还是飞连，落盘的是原始值`() {
-        SettingsStore(context).setConnectionMode(ConnectionMode.Feilian)
-        assertEquals("feilian", preferences.getString("connection_mode", null))
-        assertEquals(ConnectionMode.Feilian, SettingsStore(context).connectionMode.value)
-    }
-
-    @Test
-    fun `原始值不认识的时候还原成 Tailscale`() {
-        preferences.edit().putString("connection_mode", "weird-mode").commit()
-        assertEquals(ConnectionMode.Tailscale, SettingsStore(context).connectionMode.value)
+    fun aLeftoverConnectionModeIsIgnoredAndTheTokenKept() {
+        val token = SettingsStore(context).config.token
+        for (value in listOf("feilian", "weird-mode")) {
+            preferences.edit().putString("connection_mode", value).commit()
+            assertEquals(token, SettingsStore(context).config.token)
+        }
     }
 }

@@ -109,10 +109,10 @@ if [ -n "$PEER_TOKEN" ]; then
   probe "被拒之后仍能读信息" 200 -H "Authorization: Bearer $TOKEN" -H "X-RemoteSync-From: $PEER_TOKEN" "$BASE/v1/info"
 fi
 
-# Mac 与平板在同一个局域网时，从局域网地址过去应当被准入挡住
+# Mac 与平板在同一个局域网时，从局域网地址过去到得了令牌那一关，不带令牌进不来
 if [ -n "$LAN_IP" ] && curl -s -o /dev/null -m 4 "http://$LAN_IP:$PORT/v1/info" 2>/dev/null; then
-  probe "局域网来源被拒" 403 -H "Authorization: Bearer $TOKEN" "http://$LAN_IP:$PORT/v1/info"
-  check "局域网来源的错误码" "$(json -H "Authorization: Bearer $TOKEN" "http://$LAN_IP:$PORT/v1/info")" "forbidden_network"
+  probe "局域网来源不带令牌被拒" 401 "http://$LAN_IP:$PORT/v1/info"
+  check "局域网来源的错误码" "$(json "http://$LAN_IP:$PORT/v1/info")" "unauthorized"
 else
   say "SKIP  Mac 不在平板所在的局域网，跳过局域网来源检查"
 fi

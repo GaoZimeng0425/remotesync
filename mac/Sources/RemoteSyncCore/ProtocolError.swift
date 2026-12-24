@@ -1,4 +1,5 @@
 import Foundation
+import RemoteLinkCore
 
 /// 接收方按协议返回的错误：每个都对应一个 HTTP 状态码和一个稳定的错误码（SPEC §3.5）
 public enum ProtocolError: Error, Sendable, Hashable, HTTPRejection {
@@ -76,20 +77,24 @@ public enum SendFailure: Error, Sendable, Hashable {
     case transport(String)
     /// 配对那头回了，但端口或令牌用不了
     case incompleteReply
+
+    static func badAddress(host: String, port: Int) -> SendFailure {
+        .transport("地址「\(host)」或端口 \(port) 不合法，请检查后重试。")
+    }
 }
 
 public enum FailureText {
-    /// 把任意错误翻成一句给用户看的话。[host] 是对端记的地址，[link] 是本机此刻的链路。
-    /// 连接层面没走通时问链路一句：本机这种网没连上、对端在 Tailscale 上确切不在线，它确切知道才说（SPEC §5.1）
-    public static func describe(_ error: any Error, host: String? = nil, link: any NetworkLink = TailscaleLink()) async -> String {
+    /// 把任意错误翻成一句给用户看的话。[hosts] 是对端能走的地址，[link] 是本机此刻的链路。
+    /// 连接层面没走通时问链路一句：本机没连上网、对端在 Tailscale 上确切不在线，它确切知道才说（SPEC §5.1）
+    public static func describe(_ error: any Error, hosts: [String] = [], link: NetworkLink = NetworkLink()) async -> String {
         switch error {
         case let failure as SendFailure:
             return detail(failure)
         case let error as ProtocolError:
             return error.message
         case let urlError as URLError:
-            let trouble = await link.trouble(reaching: host)
-            return transport(urlError.errorCode, fallback: urlError.localizedDescription, host: host, link: link, trouble: trouble)
+            if let trouble = await link.trouble(reaching: hosts) { return trouble }
+            return transport(urlError.errorCode, fallback: urlError.localizedDescription, hosts: hosts)
         default:
             return error.localizedDescription
         }
@@ -115,14 +120,13 @@ public enum FailureText {
         }
     }
 
-    /// 连接层面没走通。链路确切知道的原因优先；其余能确切分清的只有对方的名字解析不了，别的不猜
-    private static func transport(_ code: Int, fallback: String, host: String?, link: any NetworkLink, trouble: String?) -> String {
-        if let trouble { return trouble }
+    /// 连接层面没走通，链路也说不出原因。能确切分清的只有对方的名字解析不了，别的不猜
+    private static func transport(_ code: Int, fallback: String, hosts: [String]) -> String {
         switch code {
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-            return nameNotResolved(host, link: link)
+            return nameNotResolved(hosts.first { NetAddress($0) == nil })
         case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut:
-            return unreachable(link: link)
+            return unreachable
         default:
             return fallback
         }
@@ -133,21 +137,21 @@ public enum FailureText {
         switch backendState {
         case "NeedsLogin": "这台设备的 Tailscale 需要重新登录。在菜单栏的 Tailscale 里登录后重试"
         case "Running", nil, "": nil
-        default: "这台设备没有连上 Tailscale。请先打开 Tailscale 再重试"
+        default: noTailscale
         }
     }
 
-    static func nameNotResolved(_ host: String?, link: any NetworkLink) -> String {
+    static func nameNotResolved(_ host: String?) -> String {
         let name = host.map { "「\($0)」" } ?? ""
-        return "解析不了对方的名字\(name)。请确认这台设备的\(link.inlineName)已连接，再检查地址有没有填对"
+        return "解析不了对方的名字\(name)。请确认这台设备的 Tailscale 已连接，再检查地址有没有填对"
     }
 
-    static func unreachable(link: any NetworkLink) -> String {
-        "无法连接到对方设备，请确认对方已打开 RemoteSync 且\(link.inlineName)在线"
-    }
-
-    /// 本机一张私网地址都没有，飞连没连上
-    static let feilianNotConnected = "这台设备没有连上飞连。请先连上飞连再重试"
+    static let unreachable = "无法连接到对方设备，请确认对方已打开 RemoteSync，并且两台设备连着同一个网络"
+    /// 本机一种网都没连上
+    static let offline = "这台设备没有连上网络。请先打开 Tailscale、飞连，或者连上一个局域网再重试"
+    static let noTailscale = "这台设备没有连上 Tailscale。请先打开 Tailscale 再重试"
+    /// 对端只有私网地址，本机没有私网地址
+    static let noPrivateNetwork = "这台设备没有连上飞连或局域网。请先连上再重试"
     /// 对方那台机器是通的，端口上却没有程序在听。多半是 RemoteSync 没开，不敢说死，所以带「多半」
     static let notListening = "对方多半没有打开 RemoteSync。请在对方设备打开 RemoteSync 后重试"
     /// 401：对方在接收，只是不认这台设备

@@ -1,10 +1,22 @@
 import Foundation
+import RemoteLinkCore
 import Synchronization
 import TestScratch
 import Testing
 @testable import RemoteSyncCore
 
 struct TimeoutError: Error {}
+
+extension NetworkLink {
+    /// 读不到 Tailscale、本机连着局域网的链路：说不出连不上的原因，结果不跟着真机变
+    static let offTheMap = NetworkLink(read: { nil }, interfaces: { .homeLan })
+}
+
+extension LocalInterfaces {
+    static let homeLan = LocalInterfaces(
+        entries: NetAddress("192.168.1.5").map { [LocalInterface(name: "en0", address: $0)] } ?? [], defaultName: "en0"
+    )
+}
 
 func makeTempDirectory() -> URL {
     TestScratch.make("RemoteSyncTests")

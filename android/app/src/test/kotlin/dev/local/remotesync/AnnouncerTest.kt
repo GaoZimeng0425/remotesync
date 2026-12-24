@@ -9,6 +9,7 @@ import dev.local.remotesync.net.Announcer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -19,7 +20,7 @@ import java.nio.file.Files
 /** 打招呼（SPEC §4.3）：每台对端发一次 /v1/info，一台连不上不影响别的，也不抛 */
 class AnnouncerTest {
     @Test
-    fun `向每台对端各发一次 info，连不上的那台不带崩别的`() = runBlocking {
+    fun `向每台对端各发一次 info，记下应答里的地址，连不上的那台不带崩别的`() = runBlocking {
         val listening = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).apply { soTimeout = 10_000 }
         val gone = ServerSocket(0).use { it.localPort }
         val directory = Files.createTempDirectory("remotesync-announce-").toFile()
@@ -37,7 +38,7 @@ class AnnouncerTest {
                     val request = StringBuilder()
                     val input = connection.getInputStream()
                     while (!request.endsWith("\r\n\r\n")) request.append(input.read().toChar())
-                    val reply = Wire.encode(InfoResponse(deviceName = "对端", port = 1))
+                    val reply = Wire.encode(InfoResponse(deviceName = "对端", port = 1, addresses = listOf("100.64.1.8", "192.168.1.8")))
                     val output = connection.getOutputStream()
                     output.write(
                         ("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${reply.size}\r\n\r\n")
@@ -54,6 +55,8 @@ class AnnouncerTest {
             val request = head.await()
             assertTrue("请求行应是 GET /v1/info：$request", request.startsWith("GET /v1/info"))
             assertTrue("带着自己的令牌：$request", request.contains("x-remotesync-from: own-token", ignoreCase = true))
+            // 配对过的设备不用重新扫码，就知道了对方的其他地址
+            assertEquals(listOf("100.64.1.8", "192.168.1.8"), peers.peers.value.first { it.name == "在听的" }.addresses)
             assertTrue("带着对端的令牌：$request", request.contains("authorization: bearer remote-token", ignoreCase = true))
         } finally {
             listening.close()

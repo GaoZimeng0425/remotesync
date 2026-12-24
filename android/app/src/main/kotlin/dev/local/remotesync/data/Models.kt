@@ -93,7 +93,7 @@ data class Peer(
     val token: String,
     /** 对端的系统，拿不到时为 null */
     val platform: String? = null,
-    /** 对端已知的 Tailscale IP。收到消息时按来源地址认对端，host 是域名时靠它对上 */
+    /** 对端自己报的全部地址（SPEC §3.1）。发送时和 host 一起当候选；旧版本的对端来消息时靠它按来源地址认 */
     val addresses: List<String> = emptyList(),
     /** 本机给这台设备起的别名，只存在本机，不上线（SPEC §4.1） */
     val alias: String? = null,

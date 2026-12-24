@@ -31,10 +31,14 @@ struct AddPeerSheet: View {
         return host.isEmpty ? nil : Target(host: host, platform: nil, addresses: nil)
     }
 
-    /// 跟着连接方式走的几句和「读不读得出设备列表」都问链路
-    private var link: any NetworkLink { model.link }
+    /// 读得出 Tailscale 的设备列表、二维码又没展开时，先列设备
+    private var listsDevices: Bool { model.tailnetDevices != nil && !showsQR }
 
-    private var intro: String { link.intro(showsQR: showsQR) }
+    private var intro: String {
+        listsDevices
+            ? "选一台 Tailscale 网络里的设备发起配对，或者让手机、平板扫这台 Mac 的二维码。对方需要先打开 RemoteSync，并点「同意」。"
+            : "让手机、平板上的 RemoteSync 扫这个二维码发起配对。对方需要先打开 RemoteSync，并点「同意」。"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -46,18 +50,18 @@ struct AddPeerSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            // 二维码展开时占掉设备列表的位置，两个都摆下弹窗会比默认窗口还高。读不出设备列表的网只有二维码
-            if !link.discoversDevices || showsQR {
+            // 二维码展开时占掉设备列表的位置，两个都摆下弹窗会比默认窗口还高
+            if listsDevices {
+                deviceList
+            } else {
                 qrHeader
                 qrDetail
-            } else {
-                deviceList
             }
 
             Divider()
 
             HStack(spacing: 8) {
-                TextField(link.addressPlaceholder, text: $customHost)
+                TextField("或输入对方的 MagicDNS 名或 IP", text: $customHost)
                     .textFieldStyle(.roundedBorder)
                     .onChange(of: customHost) { _, value in
                         if !value.isEmpty { selected = nil }
@@ -67,7 +71,7 @@ struct AddPeerSheet: View {
                     .frame(width: 90)
             }
 
-            if link.discoversDevices, !showsQR {
+            if listsDevices {
                 Divider()
                 qrHeader
             }
@@ -102,57 +106,39 @@ struct AddPeerSheet: View {
         .padding(20)
         .frame(width: 520)
         .task {
-            // 读不出设备列表的网不用读
-            if link.discoversDevices {
-                await model.refreshTailscale()
-            }
+            await model.refreshNetworks()
         }
         .pairingConfirmationAlert(model, insideAddPeerSheet: true)
     }
 
-    @ViewBuilder private var deviceList: some View {
-        if let error = model.tailscaleError {
-            Label(error, systemImage: "exclamationmark.triangle")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if model.tailscale == nil {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("正在读取 Tailscale 设备…")
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        } else {
-            List(selection: $selected) {
-                ForEach(model.tailscale?.peers ?? []) { device in
-                    HStack(spacing: 10) {
-                        Image(systemName: Theme.peerSymbol(device.os))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(device.hostName)
-                            Text(device.dnsLabel ?? device.addresses.first ?? "")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Circle()
-                            .fill(device.online ? Color.green : Color.secondary.opacity(0.4))
-                            .frame(width: 6, height: 6)
-                        Text(device.online ? "在线" : "离线")
+    private var deviceList: some View {
+        List(selection: $selected) {
+            ForEach(model.tailnetDevices ?? []) { device in
+                HStack(spacing: 10) {
+                    Image(systemName: Theme.peerSymbol(device.os))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(device.hostName)
+                        Text(device.dnsLabel ?? device.addresses.first ?? "")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    .tag(device)
+                    Spacer()
+                    Circle()
+                        .fill(device.online ? Color.green : Color.secondary.opacity(0.4))
+                        .frame(width: 6, height: 6)
+                    Text(device.online ? "在线" : "离线")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
+                .tag(device)
             }
-            .listStyle(.inset)
-            .frame(height: 190)
-            .onChange(of: selected) { _, device in
-                if device != nil { customHost = "" }
-            }
+        }
+        .listStyle(.inset)
+        .frame(height: 190)
+        .onChange(of: selected) { _, device in
+            if device != nil { customHost = "" }
         }
     }
 
@@ -161,8 +147,8 @@ struct AddPeerSheet: View {
             Label("用手机或平板扫码添加这台 Mac", systemImage: "qrcode")
                 .font(.callout)
             Spacer()
-            // 读不出设备列表的网二维码直接展开，没有这个开关
-            if link.discoversDevices {
+            // 没有设备列表时二维码直接展开，没有这个开关
+            if model.tailnetDevices != nil {
                 Button(showsQR ? "收起" : "显示二维码") {
                     showsQR.toggle()
                     // 列表收起来以后看不见选中的设备，它不该再当配对目标
@@ -173,44 +159,33 @@ struct AddPeerSheet: View {
     }
 
     @ViewBuilder private var qrDetail: some View {
-        // 本机的地址要等设备列表读出来才有；读不出设备列表的网当场就有
-        if link.discoversDevices, model.tailscale == nil, model.tailscaleError == nil {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("正在读取本机地址…")
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        } else if model.pairCode == nil || (link.discoversDevices && model.tailscaleError != nil) {
-            qrUnavailable
-        } else if let code = model.pairCode, let text = code.json {
-            qrCard(code, text: text)
+        if let text = model.pairCode?.json {
+            qrCard(text)
         } else {
-            qrUnavailable
+            Label("这台 Mac 没有可用的地址。请先打开 Tailscale、飞连，或者连上一个局域网。", systemImage: "exclamationmark.triangle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var qrUnavailable: some View {
-        Label(
-            link.qrUnavailable,
-            systemImage: "exclamationmark.triangle"
-        )
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func qrCard(_ code: PairCode, text: String) -> some View {
+    private func qrCard(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 16) {
             PairQRCode(text: text)
                 .padding(16)
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 10) {
-                Text("\(code.host):\(code.port)")
-                    .font(.system(.callout, design: .monospaced))
-                    .textSelection(.enabled)
-                Text(link.qrCaption)
+                ForEach(model.ownAddresses, id: \.kind) { own in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(own.kind.title)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("\(own.address):\(String(model.config.config.port))")
+                            .font(.system(.callout, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                }
+                Text("在对方的 RemoteSync 里点「添加设备」，再点「扫码配对」。两台设备要连着同一个 Tailscale、飞连或局域网。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

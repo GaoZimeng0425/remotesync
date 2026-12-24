@@ -12,9 +12,9 @@ import Testing
         return HTTPRequest(method: method, path: path, headers: headers, body: body, remoteHost: host)
     }
 
-    @Test func rejectsConnectionsFromOutsideTailscale() async throws {
+    @Test func rejectsSourcesOutsideTheThreeNetworks() async throws {
         let h = try Harness()
-        for host in ["192.168.1.5", nil] {
+        for host in ["8.8.8.8", nil] {
             let response = await h.service.routes.handle(request("GET", "/v1/info", token: h.config.config.token, host: host ?? ""))
             #expect(response.status == 403)
         }
@@ -453,26 +453,16 @@ import Testing
     }
 }
 
-/// 准入跟着此刻的连接方式走（SPEC §3.1、§6 第 48 条）
+/// 三种网的来源都进得来，卡在令牌那一步（SPEC §3.1、§6 第 48 条）
 @MainActor
-@Suite struct AdmissionModeTests {
-    func request(from host: String?) -> HTTPRequest {
+@Suite struct AdmittedSourceTests {
+    private func request(from host: String?) -> HTTPRequest {
         HTTPRequest(method: "GET", path: "/v1/info", headers: [:], remoteHost: host)
     }
 
-    @Test func feilianModeAcceptsPrivateSourcesAndRejectsTailscaleOnes() async throws {
+    @Test func everyNetworkGetsToTheTokenCheck() async throws {
         let h = try Harness()
-        let allowed = await h.service.routes.handle(request(from: "192.168.58.204"), admission: ConnectionMode.feilian.network)
-        #expect(allowed.status == 401)
-        let rejected = await h.service.routes.handle(request(from: "100.64.1.1"), admission: ConnectionMode.feilian.network)
-        #expect(rejected.status == 403)
-        #expect(try Wire.decode(ErrorResponse.self, from: rejected.body).message == "只接受来自飞连或局域网的连接")
-    }
-
-    @Test func tailscaleModeRejectsPrivateSourcesWithItsOwnMessage() async throws {
-        let h = try Harness()
-        let rejected = await h.service.routes.handle(request(from: "192.168.58.204"), admission: ConnectionMode.tailscale.network)
-        #expect(rejected.status == 403)
-        #expect(try Wire.decode(ErrorResponse.self, from: rejected.body).message == "只接受来自 Tailscale 网络的连接")
+        #expect(await h.service.routes.handle(request(from: "100.64.1.1")).status == 401)
+        #expect(await h.service.routes.handle(request(from: "192.168.58.204")).status == 401)
     }
 }

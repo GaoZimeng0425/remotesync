@@ -28,6 +28,9 @@ public final class ReceiveService {
 
     public var onReceived: ((Message) -> Void)?
 
+    /// 这台设备此刻的全部地址，写进 /v1/info 和配对的应答（SPEC §3.3）
+    public var ownAddresses: @Sendable () -> [String] = { [] }
+
     private let config: ConfigStore
     private let peers: PeerStore
     private let messages: MessageStore
@@ -85,8 +88,13 @@ public final class ReceiveService {
     }
 
     public func info(from remote: RemoteHost) async throws -> InfoResponse {
-        _ = try peers.peer(senderToken: remote.senderToken, from: remote.address)
-        return InfoResponse(deviceName: config.config.deviceName, port: config.config.port)
+        _ = try peers.peer(from: remote)
+        return InfoResponse(deviceName: config.config.deviceName, port: config.config.port, addresses: reportedAddresses)
+    }
+
+    private var reportedAddresses: [String]? {
+        let own = ownAddresses()
+        return own.isEmpty ? nil : own
     }
 
     public func pair(_ request: PairRequest, from remote: RemoteHost) async throws -> PairResponse {
@@ -115,15 +123,17 @@ public final class ReceiveService {
             port: request.port,
             token: request.token,
             platform: platform,
-            addresses: [HostName.canonical(remote.address)]
+            addresses: [HostName.canonical(remote.address)] + PeerAddresses.accepted(request.addresses ?? []).filter { !HostName.same($0, remote.address) }
         ))
-        return PairResponse(deviceName: config.config.deviceName, port: config.config.port, token: config.config.token)
+        return PairResponse(
+            deviceName: config.config.deviceName, port: config.config.port, token: config.config.token, addresses: reportedAddresses
+        )
     }
 
     public func receiveText(_ payload: TextPayload, from remote: RemoteHost) async throws -> Receipt {
         guard payload.kind == "text", !payload.text.isEmpty else { throw ProtocolError.badRequest("文字消息为空") }
         // 先认对端再去重：被移除的设备即使重发旧消息也拿不到回执
-        let peer = try peers.peer(senderToken: remote.senderToken, from: remote.address)
+        let peer = try peers.peer(from: remote)
         if let existing = messages.existingReceipt(id: payload.id) { return existing }
         let message = Message(
             id: payload.id,
@@ -141,7 +151,7 @@ public final class ReceiveService {
 
     public func receiveFile(_ meta: FileMeta, at temporaryURL: URL, from remote: RemoteHost) async throws -> Receipt {
         try meta.validate()
-        let peer = try peers.peer(senderToken: remote.senderToken, from: remote.address)
+        let peer = try peers.peer(from: remote)
         if let existing = messages.existingReceipt(id: meta.id) { return existing }
         let directory = paths.receivedDirectory.appending(path: meta.id.uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -8,18 +8,22 @@ public struct PairCode: Sendable, Hashable {
     public var host: String
     public var port: Int
     public var deviceName: String
+    /// 这台设备的全部地址，第一个就是 host。只有一个时码里不写
+    public var hosts: [String]
 
-    public init(host: String, port: Int, deviceName: String) {
+    public init(host: String, port: Int, deviceName: String, hosts: [String] = []) {
         self.host = host
         self.port = port
         self.deviceName = deviceName
+        self.hosts = hosts
     }
 
-    /// 一行 UTF-8 JSON，字段顺序固定为 app、kind、protocol、host、port、deviceName
+    /// 一行 UTF-8 JSON，字段顺序固定为 app、kind、protocol、host、port、hosts、deviceName
     public var json: String? {
-        guard AddressInput.problem(host: host, port: port) == nil else { return nil }
+        guard ([host] + hosts).allSatisfy({ AddressInput.problem(host: $0, port: port) == nil }) else { return nil }
+        let all = hosts.count > 1 ? "\"hosts\":[" + hosts.map { "\"\($0)\"" }.joined(separator: ",") + "]," : ""
         // host 过了 AddressInput 就只含 ASCII 字母数字与 .:[]%-_，不必转义，可以直接内插
-        let prefix = "{\"app\":\"remotesync\",\"kind\":\"pair\",\"protocol\":1,\"host\":\"\(host)\",\"port\":\(port),\"deviceName\":\""
+        let prefix = "{\"app\":\"remotesync\",\"kind\":\"pair\",\"protocol\":1,\"host\":\"\(host)\",\"port\":\(port),\(all)\"deviceName\":\""
         // 系统 JSONEncoder 不保证键的输出顺序，字段顺序只能自己拼
         let nameBudget = Self.maxBytes - prefix.utf8.count - 2
         guard nameBudget >= 0 else { return nil }

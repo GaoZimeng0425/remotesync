@@ -2,13 +2,13 @@ import Foundation
 
 /// 对端此刻的链接状态（SPEC §5.5「设备的在线状态」）
 public enum PeerPresence: Equatable, Sendable {
-    /// 还判断不了：本机的 Tailscale 没在运行、要重新登录，它的列表里没有这台设备，或者飞连方式下还没打过一轮招呼
+    /// 还判断不了：本机的 Tailscale 里查不到这台设备，也还没打过一轮招呼
     case unknown
     case offline(lastSeen: Date?)
     case online(direct: Bool)
-    /// 飞连方式下上一轮打招呼回来了。飞连没有直连还是中继可说
-    case reachable
-    /// 飞连方式下上一轮没回。只说明这一次没回，分不清是对方关了还是路上不通
+    /// 上一轮打招呼回来了，走的是 [via] 那种网；名字和公网地址看不出是哪种，是 nil
+    case reachable(via: PeerChannel?)
+    /// 上一轮没回。只说明这一次没回，分不清是对方关了还是路上不通
     case unreachable(lastSeen: Date?)
 
     /// 鼠标停在状态点上时的那一句
@@ -36,13 +36,7 @@ public enum PeerPresence: Equatable, Sendable {
 public extension TailscaleStatus {
     /// 按对端记的地址找：先看 host，找不到再看它知道的每一个 IP
     func presence(forHost host: String, addresses: [String]?) -> PeerPresence {
-        switch backendState {
-        case "Running", nil, "":
-            break
-        default:
-            return .unknown
-        }
-        guard let device = device(forHost: host) ?? (addresses ?? []).compactMap({ device(address: $0) }).first
+        guard isRunning, let device = device(forHost: host) ?? (addresses ?? []).compactMap({ device(address: $0) }).first
         else { return .unknown }
         guard device.online else { return .offline(lastSeen: device.lastSeen) }
         return .online(direct: !device.curAddr.isEmpty)

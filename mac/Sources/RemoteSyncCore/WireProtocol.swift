@@ -8,12 +8,15 @@ public struct InfoResponse: Codable, Sendable, Hashable {
     public var protocolVersion: Int
     public var deviceName: String
     public var port: Int
+    /// 这台设备此刻的全部地址。后加的字段，旧版本不带，是 nil（SPEC §3.3）
+    public var addresses: [String]?
 
-    public init(deviceName: String, port: Int) {
+    public init(deviceName: String, port: Int, addresses: [String]? = nil) {
         self.app = Self.appName
         self.protocolVersion = Self.protocolVersion
         self.deviceName = deviceName
         self.port = port
+        self.addresses = addresses
     }
 
     enum CodingKeys: String, CodingKey {
@@ -21,6 +24,7 @@ public struct InfoResponse: Codable, Sendable, Hashable {
         case protocolVersion = "protocol"
         case deviceName
         case port
+        case addresses
     }
 }
 
@@ -28,11 +32,14 @@ public struct PairRequest: Codable, Sendable, Hashable {
     public var deviceName: String
     public var port: Int
     public var token: String
+    /// 后加的字段，旧版本不带，是 nil
+    public var addresses: [String]?
 
-    public init(deviceName: String, port: Int, token: String) {
+    public init(deviceName: String, port: Int, token: String, addresses: [String]? = nil) {
         self.deviceName = deviceName
         self.port = port
         self.token = token
+        self.addresses = addresses
     }
 }
 
@@ -40,11 +47,14 @@ public struct PairResponse: Codable, Sendable, Hashable {
     public var deviceName: String
     public var port: Int
     public var token: String
+    /// 后加的字段，旧版本不带，是 nil
+    public var addresses: [String]?
 
-    public init(deviceName: String, port: Int, token: String) {
+    public init(deviceName: String, port: Int, token: String, addresses: [String]? = nil) {
         self.deviceName = deviceName
         self.port = port
         self.token = token
+        self.addresses = addresses
     }
 }
 

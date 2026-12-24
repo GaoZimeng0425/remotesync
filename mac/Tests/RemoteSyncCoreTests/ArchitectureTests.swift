@@ -160,36 +160,15 @@ import Testing
         }
     }
 
-    /// 连接方式是设置里的东西：它的定义、两个登记处（挑网的 `ConnectionMode.network` 和挑链路的 `.link`，都在 NetworkLink 里）、
-    /// 存它的地方和选它的界面，只许在这几处出现。
-    /// AppModel 只是把设置转给设置页；渠道和连接方式同有 Tailscale、飞连两个值，所以渠道的枚举和画渠道图标的 Theme 也在里面
-    private static let modeBelongsIn = [
-        "RemoteSyncCore/Models", "RemoteSyncCore/NetworkLink", "RemoteSyncCore/PeerChannel", "RemoteSyncCore/Stores",
-        "RemoteSync/AppModel", "RemoteSync/SettingsView", "RemoteSync/Theme",
-    ]
+    /// 具体是哪种网，只有这几处认得：网的登记处、按地址判渠道的地方、画渠道图标的 Theme
+    private static let kindBelongsIn = ["RemoteSyncCore/NetworkLink", "RemoteSyncCore/PeerChannel", "RemoteSync/Theme"]
 
-    /// 其余还在按连接方式分叉的文件。每清掉一处就从这里删一行，空了就是全部收进了网络的类型
-    private static let stillBranchingOnMode: [String] = []
+    /// 按网分叉的写法。点前面是成员访问的不算，`model.tailscale` 这种缓存的设备列表不是在认网
+    private static let kindPattern = "(?<![A-Za-z0-9_?)\\]])\\.(?:tailscale|feilian|lan|privateNetwork)\\b"
 
-    /// 按连接方式分叉的写法：类型名，和两个枚举值（写 `model.connectionMode == .feilian` 时不出现类型名）。
-    /// 枚举值前面的点不是成员访问，所以 `model.tailscale` 这种缓存的设备列表不算
-    private static let modePatterns = ["\\bConnectionMode\\b", "(?<![A-Za-z0-9_])\\.(?:feilian|tailscale)\\b"]
-
-    private static func filesMentioningTheMode() -> [String] {
-        sources.filter { text in modePatterns.contains { text.text.range(of: $0, options: .regularExpression) != nil } }.map(\.key)
-    }
-
-    /// 加一种网不该去改别的文件：连接方式只许在名单里的文件里出现
-    @Test func theConnectionModeAppearsOnlyWhereItBelongs() {
-        let allowed = Set(Self.modeBelongsIn + Self.stillBranchingOnMode)
-        for key in Self.filesMentioningTheMode() {
-            #expect(allowed.contains(key), "\(key) 按连接方式分叉，但不在名单里")
-        }
-    }
-
-    /// 名单里的每一行都得还在分叉，不然这一行是过期的
-    @Test(arguments: stillBranchingOnMode)
-    func everyListedFileStillBranches(file: String) {
-        #expect(Self.filesMentioningTheMode().contains(file), "\(file) 已经不按连接方式分叉了，从名单里删掉")
+    /// 加一种网不该去改别的文件
+    @Test func theKindOfNetworkIsToldApartOnlyWhereItBelongs() {
+        let files = Self.sources.filter { $0.text.range(of: Self.kindPattern, options: .regularExpression) != nil }.map(\.key)
+        #expect(Set(files) == Set(Self.kindBelongsIn))
     }
 }

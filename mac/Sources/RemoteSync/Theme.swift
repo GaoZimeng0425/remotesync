@@ -60,7 +60,7 @@ enum Theme {
     static func channelSymbol(_ channel: PeerChannel) -> String {
         switch channel {
         case .tailscale: "point.3.connected.trianglepath.dotted"
-        case .feilian: "network.badge.shield.half.filled"
+        case .privateNetwork: "network.badge.shield.half.filled"
         }
     }
     static let channelSymbolSize: CGFloat = 11

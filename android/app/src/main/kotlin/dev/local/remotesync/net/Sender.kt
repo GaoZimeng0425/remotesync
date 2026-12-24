@@ -1,13 +1,10 @@
 package dev.local.remotesync.net
 
-import android.content.Context
 import dev.local.remotesync.data.AppPaths
 import dev.local.remotesync.data.FileName
 import dev.local.remotesync.data.FailureText
 import dev.local.remotesync.data.FileMeta
-import dev.local.remotesync.data.LinkAddresses
 import dev.local.remotesync.data.NetworkLink
-import dev.local.remotesync.data.link
 import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageArchive
 import dev.local.remotesync.data.MessageDirection
@@ -21,6 +18,7 @@ import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.Time
 import dev.local.remotesync.data.TransferSample
 import dev.local.remotesync.data.TransferTracker
+import dev.local.remotesync.data.candidates
 import dev.local.remotesync.data.newId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,10 +52,10 @@ class Sender(
     private val scope: CoroutineScope,
     /** 自己的令牌：发出去的每个请求都带 X-RemoteSync-From，对端靠它认出这台设备（SPEC §3.1） */
     private val ownToken: () -> String = { "" },
-    /** 生产里是 Graph 的 app，读网卡和默认网络要用；单测里省略 */
-    private val context: Context? = null,
-    /** 本机此刻的链路。发送失败时问它是谁没连上（SPEC §5.1）。哪种网由装配处挑，这里不挑；单测里换成定死的 */
-    private val link: () -> NetworkLink,
+    /** 挑对端的哪个地址，和打招呼、配对共用一份 */
+    private val routes: PeerRoutes = PeerRoutes(),
+    /** 本机此刻的链路。发送失败时问它是谁没连上（SPEC §5.1）。单测里换成定死的 */
+    private val link: NetworkLink,
 ) {
     private val _progress = MutableStateFlow<Map<String, TransferSample>>(emptyMap())
     val progress: StateFlow<Map<String, TransferSample>> = _progress.asStateFlow()
@@ -205,7 +203,7 @@ class Sender(
             // 记录随取消发送删掉以后，迟到的失败不落地，重投也不会有
             if (messages.find(message.id, MessageDirection.SENT) == null) return
             messages.update(
-                message.copy(state = MessageState.FAILED, error = FailureText.describe(broken, peer.host, link()))
+                message.copy(state = MessageState.FAILED, error = FailureText.describe(broken, peer.candidates, link))
             )
         } finally {
             _progress.update { it - message.id }
@@ -223,7 +221,7 @@ class Sender(
     }
 
     /** X-RemoteSync-From 要带此刻的令牌，PeerClient 又不持有连接，每次新建没有代价 */
-    private fun client(peer: Peer): PeerClient = PeerClient(peer, ownToken())
+    private fun client(peer: Peer): PeerClient = PeerClient(peer, ownToken(), routes)
 
     /** 回调是发送的协程顺序调的，不需要加锁。起点用单调时钟，对时不会把时间拨回去 */
     private fun throttle(id: String): (sent: Long, total: Long) -> Unit {

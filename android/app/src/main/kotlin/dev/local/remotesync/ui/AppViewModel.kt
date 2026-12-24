@@ -8,19 +8,17 @@ import androidx.core.content.FileProvider
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dev.local.remotelink.core.HostName
 import dev.local.remotesync.Graph
 import dev.local.remotesync.data.AddressInput
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.NetworkLink
-import dev.local.remotesync.data.link
 import dev.local.remotesync.data.FailureText
-import dev.local.remotesync.data.LinkAddresses
 import dev.local.remotesync.data.LocalConfig
 import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageKind
 import dev.local.remotesync.data.MessageRemoval
+import dev.local.remotesync.data.OwnAddress
 import dev.local.remotesync.data.Peer
+import dev.local.remotesync.data.PeerAddresses
 import dev.local.remotesync.data.PeerAlias
 import dev.local.remotesync.data.PeerRemoval
 import dev.local.remotesync.data.TransferSample
@@ -67,8 +65,8 @@ data class ActionNotice(val title: String, val text: String)
 
 class AppViewModel(
     private val graph: Graph,
-    /** 本机网卡上的地址。生产里现读系统，测试里注入定死的 */
-    private val links: () -> LinkAddresses = { LinkAddresses.read(graph.app) },
+    /** 本机此刻的链路。生产里现读系统，测试里注入定死的 */
+    private val link: NetworkLink = graph.link,
 ) : ViewModel() {
     val peers: StateFlow<List<Peer>> = graph.peers.peers
     val settings: StateFlow<LocalConfig> = graph.settings.configFlow
@@ -77,7 +75,6 @@ class AppViewModel(
     val progress: StateFlow<Map<String, TransferSample>> = graph.sender.progress
     val screenshotsAllowed: StateFlow<Boolean> = graph.settings.screenshotsAllowed
     val enterToSend: StateFlow<Boolean> = graph.settings.enterToSend
-    val connectionMode: StateFlow<ConnectionMode> = graph.settings.connectionMode
 
     // 附件按会话分桶：为甲挑的文件不会跟着切到乙的会话里被发出去
     private val attachmentBuckets = MutableStateFlow<Map<String, List<PendingAttachment>>>(emptyMap())
@@ -135,7 +132,8 @@ class AppViewModel(
 
     // MARK: - 配对
 
-    fun pair(host: String, port: Int) {
+    /** [others] 是配对码里带的全部地址，手填的没有 */
+    fun pair(host: String, port: Int, others: List<String> = emptyList()) {
         AddressInput.problem(host, port)?.let {
             pairingError.value = it
             return
@@ -144,12 +142,12 @@ class AppViewModel(
         isPairing.value = true
         viewModelScope.launch {
             try {
-                val stored = PeerClient.initiate(host, port, graph.settings.config, graph.peers)
+                val stored = PeerClient.initiate(host, port, graph.settings.config, graph.peers, others, graph.peerRoutes)
                 selectedPeerId.value = stored.id
                 pairedCount.value++
             } catch (broken: Exception) {
                 pairingError.value =
-                    if (broken is SendFailure) FailureText.describe(broken, host = host, link = graph.settings.connectionMode.value.link(links))
+                    if (broken is SendFailure) FailureText.describe(broken, PeerAddresses.candidates(host, others), link)
                     else "无法发起配对：$broken"
             } finally {
                 isPairing.value = false
@@ -462,19 +460,11 @@ class AppViewModel(
 
     fun setEnterToSend(allowed: Boolean) = graph.settings.setEnterToSend(allowed)
 
-    fun setConnectionMode(mode: ConnectionMode) = graph.settings.setConnectionMode(mode)
-
     /** 有没有读照片的权限。没有它取截图的端点用不了 */
     fun canReadPhotos(): Boolean = PhotoPermission.granted(graph.app)
 
-    /** 此刻的链路。设置页和添加页的本机地址、提示都问它；连接方式一换它就换（SPEC §3.6、§4「链路」） */
-    val networkLink: StateFlow<NetworkLink> = graph.settings.connectionMode
-        .map { it.link(links) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, graph.settings.connectionMode.value.link(links))
-
-    /** 本机在当前这种网上的地址，设置页提示用户对方该填什么 */
-    fun ownAddresses(): List<String> =
-        networkLink.value.ownAddresses.map { Peer.bracketed(HostName.canonical(it)) + ":" + settings.value.port }
+    /** 本机此刻的全部地址，设置页提示用户对方该填什么 */
+    fun ownAddresses(): List<OwnAddress> = link.ownAddresses
 
     private fun copyIntoPending(uri: Uri): PendingAttachment? = try {
         val resolver = graph.app.contentResolver

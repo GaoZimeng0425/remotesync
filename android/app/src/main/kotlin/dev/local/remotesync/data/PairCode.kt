@@ -1,11 +1,18 @@
 package dev.local.remotesync.data
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** 配对二维码（SPEC §3.6）。只含地址与名称，不含令牌。 */
-data class PairCode(val host: String, val port: Int, val deviceName: String?)
+data class PairCode(
+    val host: String,
+    val port: Int,
+    val deviceName: String?,
+    /** 对方的全部地址，不能用的已经去掉。只有一个地址或者旧版本的码是空的 */
+    val hosts: List<String> = emptyList(),
+)
 
 sealed interface PairCodeScan {
     data class Scanned(val code: PairCode) : PairCodeScan
@@ -30,8 +37,13 @@ object PairCodeReader {
         val port = intValue(root, "port") ?: return PairCodeScan.NotPairCode
         if (AddressInput.problem(host, port) != null) return PairCodeScan.NotPairCode
         val deviceName = stringValue(root, "deviceName")?.takeIf { it.isNotEmpty() }
-        return PairCodeScan.Scanned(PairCode(host, port, deviceName))
+        return PairCodeScan.Scanned(PairCode(host, port, deviceName, hosts(root)))
     }
+
+    /** 写坏了的 hosts 当没有，还能用 host */
+    private fun hosts(root: JsonObject): List<String> = PeerAddresses.accepted(
+        (root["hosts"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content },
+    )
 
     /** 只有带引号的字符串算字符串，数字与 null 都不算 */
     private fun stringValue(obj: JsonObject, key: String): String? {

@@ -1,9 +1,7 @@
 package dev.local.remotesync
 
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.Wire
-import dev.local.remotesync.data.network
 import dev.local.remotesync.net.Endpoint
 import dev.local.remotesync.net.ErrorResponse
 import dev.local.remotesync.net.Remote
@@ -107,9 +105,9 @@ class RouteTableTest {
     @Test
     fun aSourceTheNetworkDoesNotAdmitIs403InItsOwnWords() = runBlocking {
         val calls = AtomicInteger()
-        val response = serving(calls).handle(knock(source = "100.64.1.1"), ConnectionMode.Feilian.network)
+        val response = serving(calls).handle(knock(source = "8.8.8.8"))
         assertEquals(403, response.status)
-        assertEquals("只接受来自飞连或局域网的连接", error(response).message)
+        assertEquals("只接受来自 Tailscale、飞连或局域网的连接", error(response).message)
         assertEquals(0, calls.get())
     }
 

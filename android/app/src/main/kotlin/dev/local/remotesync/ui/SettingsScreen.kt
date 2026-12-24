@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.media.PhotoPermission
 import dev.local.remotesync.net.ServerState
 import kotlinx.coroutines.launch
@@ -107,27 +106,17 @@ fun SettingsScreen(viewModel: AppViewModel, onBack: () -> Unit) {
             // 字段一改，「已保存」就不能再留着：它说的已经不是屏幕上这组值了
             if (saved && !dirty) Text("已保存", style = Type.note, color = Palette.textSecondary)
 
-            SectionHeader("连接")
-            val connectionMode by viewModel.connectionMode.collectAsStateWithLifecycle()
-            ChoiceRow(
-                title = "连接方式",
-                caption = "选飞连时，两台设备都连着飞连，或者在同一个局域网里，就能互发。换过来以后要重新扫码配对一次。",
-                options = ConnectionMode.entries.map { it to it.title },
-                selected = connectionMode,
-                onSelect = { viewModel.setConnectionMode(it) },
-            )
-
             SectionHeader("本机地址")
-            val link by viewModel.networkLink.collectAsStateWithLifecycle()
             val addresses = viewModel.ownAddresses()
             if (addresses.isEmpty()) {
-                Text(
-                    link.noAddressHint,
-                    style = Type.note,
-                    color = Palette.textSecondary,
-                )
+                Text("没有可用的地址。请先打开 Tailscale、飞连，或者连上一个局域网。", style = Type.note, color = Palette.textSecondary)
             }
-            addresses.forEach { CopyRow(it, hint = "对方添加这台设备时填这个") }
+            addresses.forEach { CopyRow("${it.address}:${settings.port}", hint = it.kind.title) }
+            Text(
+                "两台设备有一种网相通就能互发，换网不用重新配对。局域网里没有加密，同一个网络里的人能看到内容。",
+                style = Type.caption,
+                color = Palette.textSecondary,
+            )
 
             SectionHeader("接收")
             when (val state = serverState) {

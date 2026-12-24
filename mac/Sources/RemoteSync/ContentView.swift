@@ -185,7 +185,7 @@ struct NoPeerView: View {
             Text("还没有已配对的设备")
                 .font(.title3)
                 .bold()
-            Text(model.link.emptySentence)
+            Text("添加一台连着同一个 Tailscale、飞连或局域网的设备，就可以互发文字和文件。")
                 .foregroundStyle(.secondary)
             Button("添加设备…") {
                 model.isAddingPeer = true
@@ -206,7 +206,7 @@ struct SidebarView: View {
             ForEach(model.peers.peers) { peer in
                 SidebarRow(
                     peer: peer, preview: model.messages.lastMessage(for: peer.id),
-                    presence: model.presence(for: peer), link: model.link
+                    presence: model.presence(for: peer), channel: model.channel(for: peer)
                 )
                     .tag(peer.id)
                     .contextMenu {
@@ -264,7 +264,7 @@ struct SidebarRow: View {
     let peer: Peer
     let preview: Message?
     let presence: PeerPresence
-    let link: any NetworkLink
+    let channel: PeerChannel?
 
     /// Theme 里没有这么小的尺寸，状态点的边长写在这里
     private static let statusDotSize: CGFloat = 6
@@ -283,11 +283,11 @@ struct SidebarRow: View {
                     .lineLimit(1)
             }
             Spacer()
-            if let channel = peer.channel {
+            if let channel {
                 Image(systemName: Theme.channelSymbol(channel))
                     .font(.system(size: Theme.channelSymbolSize, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .help(link.help(for: channel))
+                    .help(channel.help)
             }
             if let online = presence.isOnline {
                 Circle()
@@ -346,10 +346,9 @@ struct ServerStatusView: View {
         if case .failed(let message) = model.serverState {
             return message
         }
-        return "这台 Mac 在 \(model.link.networkPhrase)里的地址：\(selfAddress)"
+        guard !model.ownAddresses.isEmpty else { return "这台 Mac 没有连上网络" }
+        return "这台 Mac 的地址：" + model.ownAddresses.map { "\($0.kind.title) \($0.address)" }.joined(separator: "、")
     }
-
-    private var selfAddress: String { model.link.shownAddress ?? "未知" }
 
     @Environment(\.openSettings) private var openSettings
 }

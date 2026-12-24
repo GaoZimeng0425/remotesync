@@ -127,8 +127,11 @@ fi
 
 LAN_IP="$(ipconfig getifaddr en0 2>/dev/null || true)"
 if [ -n "$LAN_IP" ] && [ "$LAN_IP" != "$TS_IP" ]; then
-  check "局域网来源被拒" "$(curl -s -o /dev/null -m 5 -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "http://$LAN_IP:$PORT/v1/info")" "403"
-  check "局域网来源的错误码" "$(curl -s -m 5 -H "Authorization: Bearer $TOKEN" "http://$LAN_IP:$PORT/v1/info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"])')" "forbidden_network"
+  check "认不出是谁的局域网来源被拒" "$(curl -s -o /dev/null -m 5 -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "http://$LAN_IP:$PORT/v1/info")" "401"
+  check "局域网来源的错误码" "$(curl -s -m 5 -H "Authorization: Bearer $TOKEN" "http://$LAN_IP:$PORT/v1/info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"])')" "unauthorized"
+  check "配对过的设备从局域网进得来" "$(curl -s -o /dev/null -m 5 -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "X-RemoteSync-From: $PEER_TOKEN" "http://$LAN_IP:$PORT/v1/info")" "200"
+  # 记录跟到了局域网地址，挪回回环，后面的检查还按它认这条对端
+  curl -s -m 5 -H "Authorization: Bearer $TOKEN" -H "X-RemoteSync-From: $PEER_TOKEN" "$BASE/v1/info" > /dev/null
 else
   say "SKIP  本机没有 en0 局域网地址，跳过局域网来源检查"
 fi

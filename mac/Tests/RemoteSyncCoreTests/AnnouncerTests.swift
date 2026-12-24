@@ -49,9 +49,8 @@ struct AnnouncerTests {
     private nonisolated static let okReply = (200, [String: String](), Data(#"{"app":"remotesync","protocol":1,"deviceName":"对方","port":1}"#.utf8))
 
     private func make(
-        peers: [Peer], address: @escaping @Sendable () async -> String? = { "100.64.0.1" },
-        probesEveryRound: @escaping @Sendable () -> Bool = { false }
-    ) -> Announcer {
+        peers: [Peer], addresses: @escaping @Sendable () -> [String] = { ["100.64.0.1"] }, needsProbe: @escaping @MainActor (Peer) -> Bool = { _ in false }
+    ) -> (Announcer, PeerStore) {
         let store = PeerStore(fileURL: makeTempDirectory().appending(path: "peers.json"))
         for peer in peers {
             try? store.upsert(peer)
@@ -59,16 +58,17 @@ struct AnnouncerTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [Stub.self]
         let session = URLSession(configuration: configuration)
-        return Announcer(
-            peers: store, currentAddress: address, probesEveryRound: probesEveryRound,
+        let announcer = Announcer(
+            peers: store, currentAddresses: addresses, needsProbe: needsProbe,
             client: { PeerClient(peer: $0, ownToken: { "own-token-0123456789-abcdefghij" }, session: session) }
         )
+        return (announcer, store)
     }
 
     @Test func bothPeersGetOneInfoRequestEach() async throws {
         let pad = Peer(name: "平板", host: "100.64.1.8", port: 1, token: "pad-token-0123456789-abcdefghi")
         let phone = Peer(name: "手机", host: "100.64.1.9", port: 1, token: "phone-token-0123456789-abcdefgh")
-        let announcer = make(peers: [pad, phone])
+        let (announcer, _) = make(peers: [pad, phone])
         Stub.set { _ in Self.okReply }
 
         await announcer.announceOnce()
@@ -81,15 +81,32 @@ struct AnnouncerTests {
         #expect(sent.value(forHTTPHeaderField: "Authorization") == "Bearer \(pad.token)")
     }
 
-    /// 飞连方式下每一轮都发，地址没变也发：状态点靠它，顺带对方每 30 秒就知道这台设备的新地址
-    @Test func feilianAnnouncesEveryRoundEvenWhenTheAddressIsUnchanged() async throws {
-        let pad = Peer(name: "平板", host: "192.168.56.187", port: 1, token: AccessToken.generate())
-        let announcer = make(peers: [pad], probesEveryRound: { true })
+    /// 地址变了向每台都发一轮，没变时只问看不出在不在线的那台
+    @Test func onlyAChangedAddressReachesEveryPeer() async throws {
+        let pad = Peer(name: "平板", host: "100.64.1.8", port: 1, token: AccessToken.generate())
+        let phone = Peer(name: "手机", host: "192.168.1.9", port: 1, token: AccessToken.generate())
+        let own = Mutex(["100.64.0.1"])
+        let (announcer, _) = make(peers: [pad, phone], addresses: { own.withLock { $0 } }, needsProbe: { $0.host == phone.host })
         announcer.interval = .milliseconds(20)
         Stub.set { _ in Self.okReply }
 
         announcer.start()
         defer { announcer.stop() }
-        try await waitUntil { Stub.recorded.count >= 3 }
+        try await waitUntil { Stub.count(toHost: phone.host) >= 3 }
+        #expect(Stub.count(toHost: pad.host) == 1)
+        own.withLock { $0 = ["100.64.0.1", "192.168.1.5"] }
+        try await waitUntil { Stub.count(toHost: pad.host) == 2 }
+    }
+
+    /// 应答里带着对方此刻的地址，这边跟着记下来：配对过的设备不用重新扫码
+    @Test func theReplyTeachesThePeersAddresses() async throws {
+        let pad = Peer(name: "平板", host: "100.64.1.8", port: 1, token: AccessToken.generate())
+        let (announcer, store) = make(peers: [pad])
+        Stub.set { _ in (200, [:], Data(#"{"app":"remotesync","protocol":1,"deviceName":"对方","port":1,"addresses":["100.64.1.8","192.168.1.8"]}"#.utf8)) }
+
+        await announcer.announceOnce()
+
+        #expect(store.peers.first?.addresses == ["100.64.1.8", "192.168.1.8"])
+        #expect(store.peers.first?.host == "100.64.1.8")
     }
 }

@@ -12,21 +12,12 @@ public struct ConnectionDiagnosis: Equatable, Sendable {
     }
 
     public enum StepName: String, Sendable, CaseIterable, Identifiable {
-        case localTailscale = "本机的 Tailscale"
+        case localNetworks = "本机的网络"
         case peerOnTailscale = "对方在 Tailscale 上"
         case nameLookup = "对方的名字"
         case remoteSync = "对方的 RemoteSync"
 
         public var id: Self { self }
-
-        /// 前两步的标题跟着链路换（SPEC §5.5）
-        public func title(_ link: any NetworkLink) -> String {
-            switch self {
-            case .localTailscale: "本机的\(link.inlineName)".trimmingCharacters(in: .whitespaces)
-            case .peerOnTailscale: "对方在\(link.inlineName)上"
-            default: rawValue
-            }
-        }
     }
 
     /// 一步查出来的事。[verdict] 是这一步没过时结论里该说的那句；过了、只是提醒、没查是 nil
@@ -69,10 +60,13 @@ public enum Diagnoser {
     public struct Reply: Sendable {
         public let info: InfoResponse
         public let milliseconds: Int
+        /// 走的是对方的哪个地址
+        public let host: String
 
-        public init(info: InfoResponse, milliseconds: Int) {
+        public init(info: InfoResponse, milliseconds: Int, host: String) {
             self.info = info
             self.milliseconds = milliseconds
+            self.host = host
         }
     }
 
@@ -89,10 +83,15 @@ public enum Diagnoser {
             self.connect = connect
         }
 
-        public static func live(ownToken: @escaping @Sendable () -> String) -> Probes {
+        /// 每次都从头挑一个地址，不用发消息那边记着的
+        public static func live(
+            ownToken: @escaping @Sendable () -> String, ownAddresses: @escaping @Sendable () -> [String] = { [] }
+        ) -> Probes {
             Probes(
                 lookup: { try await NameLookup.addresses(of: $0) },
-                connect: { peer, timeout in try await PeerClient(peer: peer, ownToken: ownToken).probe(timeout: timeout) }
+                connect: { peer, timeout in
+                    try await PeerClient(peer: peer, ownToken: ownToken, routes: PeerRoutes(ownAddresses: ownAddresses)).probe(timeout: timeout)
+                }
             )
         }
     }
@@ -102,7 +101,7 @@ public enum Diagnoser {
     static let skippedBecauseEarlier = "前面有一步没过，没查"
 
     /// [link] 是本机此刻的链路：前两步问它，最后一步归因也问它（SPEC §5.5）
-    public static func run(peer: Peer, probes: Probes, link: any NetworkLink = TailscaleLink()) async -> ConnectionDiagnosis {
+    public static func run(peer: Peer, probes: Probes, link: NetworkLink = NetworkLink()) async -> ConnectionDiagnosis {
         var steps: [ConnectionDiagnosis.Step] = []
         var failure: String?
         /// 没查到的步骤补成跳过，收尾
@@ -113,7 +112,7 @@ public enum Diagnoser {
             return ConnectionDiagnosis(steps: steps, verdict: failure ?? allGood)
         }
 
-        let local = [ConnectionDiagnosis.StepName.localTailscale, .peerOnTailscale]
+        let local = [ConnectionDiagnosis.StepName.localNetworks, .peerOnTailscale]
         for (name, finding) in zip(local, await link.localSteps(for: peer)) {
             steps.append(.init(name: name, outcome: finding.outcome, detail: finding.detail))
             if let verdict = finding.verdict {
@@ -129,17 +128,19 @@ public enum Diagnoser {
             if let addresses, !addresses.isEmpty {
                 steps.append(.init(name: .nameLookup, outcome: .ok, detail: "解析到 " + addresses.joined(separator: "、")))
             } else {
-                steps.append(.init(name: .nameLookup, outcome: .failed, detail: "解析不了这个名字"))
-                failure = FailureText.nameNotResolved(peer.host, link: link)
+                // 还有别的地址可走时，名字解析不了挡不住路
+                let hasOthers = peer.candidates.contains { $0 != HostName.canonical(peer.host) }
+                steps.append(.init(name: .nameLookup, outcome: hasOthers ? .warning : .failed, detail: "解析不了这个名字"))
+                if !hasOthers { failure = FailureText.nameNotResolved(peer.host) }
             }
         }
         if failure != nil { return finish() }
 
         do {
             let reply = try await probes.connect(peer, connectTimeout)
-            steps.append(.init(name: .remoteSync, outcome: .ok, detail: "连得上，\(reply.milliseconds) 毫秒，对方是「\(reply.info.deviceName)」"))
+            steps.append(.init(name: .remoteSync, outcome: .ok, detail: "连得上，\(reply.milliseconds) 毫秒，走的是 \(reply.host)，对方是「\(reply.info.deviceName)」"))
         } catch {
-            let trouble = await connectionTrouble(error, host: peer.host, link: link)
+            let trouble = await connectionTrouble(error, hosts: peer.candidates, link: link)
             steps.append(.init(name: .remoteSync, outcome: .failed, detail: trouble.detail))
             failure = trouble.verdict
         }
@@ -147,18 +148,18 @@ public enum Diagnoser {
     }
 
     /// 连对方那一步没走通时，这一步的说明和结论。连接被拒说得最具体：机器是通的，端口上没有程序在听
-    static func connectionTrouble(_ error: any Error, host: String, link: any NetworkLink) async -> (detail: String, verdict: String) {
+    static func connectionTrouble(_ error: any Error, hosts: [String], link: NetworkLink) async -> (detail: String, verdict: String) {
         if case let SendFailure.rejected(code, _, _) = error {
             if code == 401 {
                 return ("连得上，但对方不认这台设备", FailureText.pairingExpired)
             }
-            let said = await FailureText.describe(error, host: host, link: link)
+            let said = await FailureText.describe(error, hosts: hosts, link: link)
             return ("连得上，但对方拒绝了", said)
         }
         if let urlError = error as? URLError, urlError.errorCode == NSURLErrorCannotConnectToHost {
             return ("地址是通的，但那个端口上没有程序在听", FailureText.notListening)
         }
-        let said = await FailureText.describe(error, host: host, link: link)
+        let said = await FailureText.describe(error, hosts: hosts, link: link)
         return ("连不上", said)
     }
 }

@@ -67,7 +67,7 @@ class RouteTable private constructor(
     suspend fun handle(request: Request, admission: Admission): Response {
         val source = request.remoteAddress
         if (source == null || !admission.admits(source)) return Response.error(admission.rejection)
-        val remote = Remote(source, request.headers["x-remotesync-from"])
+        val remote = Remote(source, request.headers["x-remotesync-from"], request.headers["x-remotesync-addresses"]?.split(","))
         val (route, parameters) = find(request.method, request.path) ?: return Response.error(failures.notFound)
         return try {
             if (route.requiresToken && !accepts(request.bearerToken)) return Response.error(failures.unauthorized)

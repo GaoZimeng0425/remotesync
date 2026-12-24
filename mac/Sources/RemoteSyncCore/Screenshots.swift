@@ -14,16 +14,16 @@ public extension Peer {
 public enum ScreenshotText {
     private static let off = "对方设备没有允许取截图。请在对方设备打开 RemoteSync，在设置里打开「允许已配对的设备取截图」。"
 
-    public static func listFailure(_ error: any Error, host: String, link: any NetworkLink) async -> String {
+    public static func listFailure(_ error: any Error, hosts: [String], link: NetworkLink) async -> String {
         if isRejected(error, status: 403, code: "screenshots_off") { return off }
         if isRejected(error, status: 404) { return "对方设备不支持取截图，只有 Android 设备可以。" }
-        return "没能读取截图：" + sentence(await FailureText.describe(error, host: host, link: link))
+        return "没能读取截图：" + sentence(await FailureText.describe(error, hosts: hosts, link: link))
     }
 
-    public static func fetchFailure(_ error: any Error, host: String, link: any NetworkLink) async -> String {
+    public static func fetchFailure(_ error: any Error, hosts: [String], link: NetworkLink) async -> String {
         if isRejected(error, status: 404) { return "没能取回这张截图：这张截图已经不在对方设备上了。" }
         if isRejected(error, status: 403, code: "screenshots_off") { return off }
-        return "没能取回这张截图：" + sentence(await FailureText.describe(error, host: host, link: link))
+        return "没能取回这张截图：" + sentence(await FailureText.describe(error, hosts: hosts, link: link))
     }
 
     /// 对方明确拒绝的请求才看得出状态码和错误码。[code] 是 nil 时不看错误码
@@ -60,14 +60,14 @@ public final class ScreenshotPicker {
     private let list: @Sendable (Peer) async throws -> [Screenshot]
     private let thumbnail: @Sendable (Peer, String) async throws -> Data
     private let deliver: @Sendable (Peer, String) async throws -> UUID
-    /// 此刻的链路，失败归因时问它。默认是 Tailscale 的链路、真读系统；测试里换成定死的
-    private let link: @Sendable () -> any NetworkLink
+    /// 此刻的链路，失败归因时问它。默认真读系统，测试里换成定死的
+    private let link: @Sendable () -> NetworkLink
 
     public init(
         list: @escaping @Sendable (Peer) async throws -> [Screenshot],
         thumbnail: @escaping @Sendable (Peer, String) async throws -> Data,
         fetch deliver: @escaping @Sendable (Peer, String) async throws -> UUID,
-        link: @escaping @Sendable () -> any NetworkLink = { TailscaleLink() }
+        link: @escaping @Sendable () -> NetworkLink = { NetworkLink() }
     ) {
         self.list = list
         self.thumbnail = thumbnail
@@ -85,7 +85,7 @@ public final class ScreenshotPicker {
         do {
             phase = .loaded(try await list(peer))
         } catch {
-            phase = .failed(await ScreenshotText.listFailure(error, host: peer.host, link: link()))
+            phase = .failed(await ScreenshotText.listFailure(error, hosts: peer.candidates, link: link()))
         }
     }
 
@@ -105,7 +105,7 @@ public final class ScreenshotPicker {
             _ = try await deliver(peer, screenshot.id)
             fetched = screenshot.id
         } catch {
-            fetchFailure = await ScreenshotText.fetchFailure(error, host: peer.host, link: link())
+            fetchFailure = await ScreenshotText.fetchFailure(error, hosts: peer.candidates, link: link())
         }
         fetching = nil
     }

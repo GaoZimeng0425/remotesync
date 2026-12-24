@@ -58,46 +58,6 @@ import Testing
     }
 }
 
-/// 网段的规则在 remote-link 里，这里守的是每种连接方式接对了网（SPEC §3.1）
-@Suite struct AdmittedSourcesTests {
-    @Test(arguments: [
-        "100.109.120.118", "100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::be2d:7877",
-        "127.0.0.1", "::1", "::ffff:100.109.120.118", "::ffff:646d:7876", "[fd7a:115c:a1e0::1]",
-        "fd7a:115c:a1e0::1%en0", " 100.64.0.1 ", "0:0:0:0:0:ffff:100.109.120.118",
-    ])
-    func allowsTailscaleAndLoopback(host: String) {
-        #expect(ConnectionMode.tailscale.network.admits(host))
-    }
-
-    @Test(arguments: [
-        "", "192.168.1.5", "10.0.0.2", "100.63.255.255", "100.128.0.1", "::ffff:192.168.1.5",
-        "fd7a:115c:a1e1::1", "fd00::1", "fe80::1", "example.ts.net", "localhost", "0.0.0.0",
-        "[fd7a:115c:a1e0::1]:57290", "100.64.0.1:57290",
-    ])
-    func rejectsEverythingElse(host: String) {
-        #expect(!ConnectionMode.tailscale.network.admits(host))
-    }
-
-    /// 飞连放行的是 IPv4 私网加回环（SPEC §3.1），含 IPv4-mapped IPv6 按 IPv4 判
-    @Test(arguments: [
-        "10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.255", "192.168.0.1", "192.168.255.255",
-        "::ffff:192.168.1.5", "172.28.96.60", "192.168.58.204", "192.168.58.151", "127.0.0.1", "::1",
-    ])
-    func feilianModeAllowsPrivateNetworksAndLoopback(host: String) {
-        #expect(ConnectionMode.feilian.network.admits(host))
-    }
-
-    /// 两档互斥：Tailscale 网段、链路本地、公网、域名在飞连档一律不放行
-    @Test(arguments: [
-        "9.255.255.255", "11.0.0.0", "172.15.255.255", "172.32.0.0", "192.167.1.1", "192.169.1.1",
-        "::ffff:100.64.0.1", "100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::1", "169.254.1.1",
-        "8.8.8.8", "example.com", "",
-    ])
-    func feilianModeRejectsEverythingOutsideThePrivateRanges(host: String) {
-        #expect(!ConnectionMode.feilian.network.admits(host))
-    }
-}
-
 @Suite struct TokensTests {
     /// 令牌由 remote-link 生成，要过得了线上格式这一关
     @Test func generatedTokenIsBase64URLWithoutPadding() {
