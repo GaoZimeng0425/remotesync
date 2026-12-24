@@ -1,5 +1,5 @@
 import Foundation
-import Security
+import RemoteLinkCore
 import Synchronization
 
 /// 事件循环线程上同步可读的令牌快照。文件上传在请求头阶段就要验令牌，验不过的不落盘。
@@ -21,24 +21,12 @@ public final class BearerToken: Sendable {
 
     public func accepts(_ candidate: String?) -> Bool {
         guard let candidate else { return false }
-        return Tokens.constantTimeEquals(Tokens.normalize(candidate), token.withLock { $0 })
+        return AccessToken.matches(Tokens.normalize(candidate), token.withLock { $0 })
     }
 }
 
+/// 线上令牌的格式。生成和比较在 remote-link 的 AccessToken 里
 public enum Tokens {
-    private static let byteCount = 32
-
-    /// 32 字节随机数，base64url 无填充，共 43 个字符
-    public static func generate() -> String {
-        var bytes = [UInt8](repeating: 0, count: byteCount)
-        let status = SecRandomCopyBytes(kSecRandomDefault, byteCount, &bytes)
-        precondition(status == errSecSuccess, "SecRandomCopyBytes 失败：\(status)")
-        return Data(bytes).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-    }
-
     /// 粘贴来的令牌常带首尾空白或换行
     public static func normalize(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -50,18 +38,5 @@ public enum Tokens {
             && token.unicodeScalars.allSatisfy { scalar in
                 scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_")
             }
-    }
-
-    /// 不因内容不同而提前返回，避免用响应时间反推令牌
-    public static func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
-        let left = Array(lhs.utf8)
-        let right = Array(rhs.utf8)
-        var difference = left.count ^ right.count
-        for index in 0 ..< max(left.count, right.count) {
-            let a = index < left.count ? left[index] : 0
-            let b = index < right.count ? right[index] : 0
-            difference |= Int(a ^ b)
-        }
-        return difference == 0
     }
 }

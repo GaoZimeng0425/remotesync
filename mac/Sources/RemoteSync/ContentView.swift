@@ -1,3 +1,4 @@
+import enum RemoteLinkCore.HostName
 import SwiftUI
 import RemoteSyncCore
 
@@ -112,7 +113,7 @@ enum PairingConfirmation {
     }
 
     static func message(for pending: PairingCoordinator.Pending) -> String {
-        let address = NetPolicy.canonicalAddress(pending.remote.address)
+        let address = HostName.canonical(pending.remote.address)
         let first = "「\(pending.request.deviceName)」想和这台 Mac 互发消息，来自 \(address)。"
         if let known = pending.known {
             let second = "它之前和这台 Mac 配对过，地址从 \(known.host) 变成了 \(address)。同意后按新的地址更新它，会话记录和别名都留着。"

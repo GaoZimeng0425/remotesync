@@ -1,8 +1,8 @@
 package dev.local.remotesync
 
+import dev.local.remotelink.core.AccessToken
 import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.ProtocolError
-import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.network
 import dev.local.remotesync.net.HTTPClient
@@ -25,7 +25,7 @@ import java.nio.file.Files
  * 与 Mac 的 HTTPClientTests.swift 对应
  */
 class HTTPClientTest {
-    private val token = Tokens.generate()
+    private val token = AccessToken.generate()
     private val root: File = Files.createTempDirectory("remotesync-httpclient-").toFile()
     private var server: ReceiveServer? = null
 

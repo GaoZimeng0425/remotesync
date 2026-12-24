@@ -1,5 +1,6 @@
 package dev.local.remotesync
 
+import dev.local.remotelink.core.AccessToken
 import dev.local.remotesync.data.LocalConfig
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.MessageState
@@ -7,7 +8,6 @@ import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.SendFailure
 import dev.local.remotesync.data.NetworkLink
 import dev.local.remotesync.data.TailscaleLink
-import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.net.PeerClient
 import dev.local.remotesync.net.Sender
@@ -57,7 +57,7 @@ class CancelSendTest {
     private fun pairUp(host: Harness, sideB: Harness): Peer = runBlocking {
         val server = host.startServer()
         host.receiver.pairApprover = ScriptedApprover(true)
-        val accepted = PeerClient.pair("127.0.0.1", server.port!!, LocalConfig("乙", 1, Tokens.generate()))
+        val accepted = PeerClient.pair("127.0.0.1", server.port!!, LocalConfig("乙", 1, AccessToken.generate()))
         sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", server.port!!, accepted.token))
     }
 
@@ -161,7 +161,7 @@ class CancelSendTest {
             receiveBufferSize = 1 shl 20
         }
         try {
-            val peer = sideB.peers.upsert(Peer(newId(), "不读的对端", "127.0.0.1", silent.localPort, Tokens.generate()))
+            val peer = sideB.peers.upsert(Peer(newId(), "不读的对端", "127.0.0.1", silent.localPort, AccessToken.generate()))
             val sender = senderOf(sideB)
             val message = sender.sendFile(picked(sideB, 8), "卡住的上传.bin", "application/octet-stream", peer.id)
             val stuck = silent.accept()

@@ -1,5 +1,8 @@
 package dev.local.remotesync.data
 
+import dev.local.remotelink.core.AccessToken
+import dev.local.remotelink.core.HostName
+import dev.local.remotelink.core.NetAddress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,11 +27,11 @@ class PeerStore(val file: File) {
 
     /** 按连接来源认对端：来源是 IP 时按规范形式比较，对上的可能是它的地址，也可能是它登记过的任一地址 */
     fun peerByAddress(address: String): Peer? = state.value.firstOrNull { peer ->
-        NetPolicy.sameAddress(peer.host, address) || peer.addresses.any { NetPolicy.sameAddress(it, address) }
+        HostName.same(peer.host, address) || peer.addresses.any { HostName.same(it, address) }
     }
 
     /** 按发送方自报的令牌认对端（SPEC §3.1 的 X-RemoteSync-From）。逐条常量时间比较，不用 == */
-    fun peerByToken(token: String): Peer? = state.value.firstOrNull { Tokens.constantTimeEquals(it.token, token) }
+    fun peerByToken(token: String): Peer? = state.value.firstOrNull { AccessToken.matches(it.token, token) }
 
     /**
      * 认对端（SPEC §3.1）：先看请求头里发送方自报的令牌，对上哪条记录就是那台；
@@ -39,8 +42,8 @@ class PeerStore(val file: File) {
         if (!fromToken.isNullOrBlank()) {
             val peer = peerByToken(fromToken.trim())
             if (peer != null) {
-                val known = NetPolicy.sameAddress(peer.host, remoteAddress) ||
-                    peer.addresses.any { NetPolicy.sameAddress(it, remoteAddress) }
+                val known = HostName.same(peer.host, remoteAddress) ||
+                    peer.addresses.any { HostName.same(it, remoteAddress) }
                 if (!known) reattach(peer.id, remoteAddress)
                 return peer
             }
@@ -50,7 +53,7 @@ class PeerStore(val file: File) {
 
     /** 把一台对端的地址挪成新地址：host 和 addresses 都换成规范形式的新地址，落盘（SPEC §3.1） */
     fun reattach(id: String, address: String): Unit = synchronized(lock) {
-        val canonical = NetPolicy.canonicalAddress(address)
+        val canonical = HostName.canonical(address)
         val index = state.value.indexOfFirst { it.id == id }
         if (index < 0) return@synchronized
         val next = state.value.toMutableList()
@@ -69,14 +72,14 @@ class PeerStore(val file: File) {
      */
     fun upsert(peer: Peer): Peer = synchronized(lock) {
         val host = Peer.normalized(peer.host)
-        val tokenIndex = state.value.indexOfFirst { Tokens.constantTimeEquals(it.token, peer.token) }
+        val tokenIndex = state.value.indexOfFirst { AccessToken.matches(it.token, peer.token) }
         val index = if (tokenIndex >= 0) {
             tokenIndex
         } else {
             state.value.indexOfFirst { existing ->
                 Peer.normalized(existing.host) == host || peer.addresses.any { address ->
-                    NetPolicy.sameAddress(existing.host, address) ||
-                        existing.addresses.any { NetPolicy.sameAddress(it, address) }
+                    HostName.same(existing.host, address) ||
+                        existing.addresses.any { HostName.same(it, address) }
                 }
             }
         }
@@ -88,7 +91,7 @@ class PeerStore(val file: File) {
                 peer.copy(id = previous.id, createdAt = previous.createdAt, alias = previous.alias)
             } else {
                 val known = previous.addresses.toMutableSet().also { it.addAll(peer.addresses) }
-                if (NetPolicy.isIPAddress(previous.host)) known += NetPolicy.canonicalAddress(previous.host)
+                if (NetAddress.parse(previous.host) != null) known += HostName.canonical(previous.host)
                 peer.copy(id = previous.id, createdAt = previous.createdAt, addresses = known.sorted(), alias = previous.alias)
             }
         }

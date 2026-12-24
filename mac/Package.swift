@@ -13,6 +13,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.105.0"),
+        // 连接能力的公共库，和本仓库放在同一个目录下
+        .package(path: "../../remote-link"),
     ],
     targets: [
         .target(
@@ -21,11 +23,17 @@ let package = Package(
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "RemoteLinkCore", package: "remote-link"),
+                .product(name: "RemoteLinkHost", package: "remote-link"),
             ]
         ),
         .executableTarget(
             name: "RemoteSync",
-            dependencies: ["RemoteSyncCore"]
+            dependencies: [
+                "RemoteSyncCore",
+                .product(name: "RemoteLinkCore", package: "remote-link"),
+                .product(name: "RemoteLinkHost", package: "remote-link"),
+            ]
         ),
         // 两个测试目标共用的小件：临时目录怎么建、以前留下的怎么清
         .target(
@@ -34,11 +42,11 @@ let package = Package(
         ),
         .testTarget(
             name: "RemoteSyncCoreTests",
-            dependencies: ["RemoteSyncCore", "TestScratch"]
+            dependencies: ["RemoteSyncCore", "TestScratch", .product(name: "RemoteLinkCore", package: "remote-link")]
         ),
         .testTarget(
             name: "RenderProbe",
-            dependencies: ["RemoteSync", "TestScratch"]
+            dependencies: ["RemoteSync", "TestScratch", .product(name: "RemoteLinkCore", package: "remote-link")]
         ),
     ]
 )

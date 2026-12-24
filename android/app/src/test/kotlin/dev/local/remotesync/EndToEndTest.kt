@@ -1,5 +1,6 @@
 package dev.local.remotesync
 
+import dev.local.remotelink.core.AccessToken
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.InfoResponse
 import dev.local.remotesync.data.LocalConfig
@@ -14,7 +15,6 @@ import dev.local.remotesync.data.Receipt
 import dev.local.remotesync.data.TextPayload
 import dev.local.remotesync.data.NetworkLink
 import dev.local.remotesync.data.TailscaleLink
-import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.net.ErrorResponse
@@ -64,7 +64,7 @@ class EndToEndTest {
         try {
             val port = host.startServer().port!!
             // 乙报的端口上没人听
-            val pairing = async { PeerClient.pair("127.0.0.1", port, LocalConfig("乙", 1, Tokens.generate())) }
+            val pairing = async { PeerClient.pair("127.0.0.1", port, LocalConfig("乙", 1, AccessToken.generate())) }
             waitUntil { host.pairing.pending.value != null }
             host.pairing.resolve(true)
             pairing.await()
@@ -88,7 +88,7 @@ class EndToEndTest {
             val port = a.port!!
 
             // 乙发起配对，甲的确认框弹出后用户点同意
-            val configB = LocalConfig("乙", 1, Tokens.generate())
+            val configB = LocalConfig("乙", 1, AccessToken.generate())
             val pairing = async { PeerClient.pair("127.0.0.1", port, configB) }
             waitUntil { host.pairing.pending.value != null }
             assertEquals("乙", host.pairing.pending.value?.request?.deviceName)
@@ -203,7 +203,7 @@ class EndToEndTest {
         try {
             val a = host.startServer()
             host.receiver.pairApprover = ScriptedApprover(true)
-            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, Tokens.generate()))
+            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, AccessToken.generate()))
 
             val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", a.port!!, accepted.token))
             val senderB = senderOf(sideB)
@@ -216,7 +216,7 @@ class EndToEndTest {
             assertEquals(MessageState.DELIVERED, sideB.messages.sent(sent.id)!!.state)
             assertEquals(listOf("带空白"), host.messages.all.map { it.text })
 
-            sideB.peers.update(peerA.copy(token = Tokens.generate()))
+            sideB.peers.update(peerA.copy(token = AccessToken.generate()))
             senderB.sendText("冒充", peerA.id)
             val rejected = sideB.messages.all.first { it.text == "冒充" }
             waitUntil { settled(sideB.messages, rejected.id) }
@@ -243,7 +243,7 @@ class EndToEndTest {
         try {
             val a = host.startServer()
             host.receiver.pairApprover = ScriptedApprover(true)
-            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, Tokens.generate()))
+            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, AccessToken.generate()))
             val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", a.port!!, accepted.token))
 
             // 与界面挑文件的流程一致：先拷成 UUID 名的暂存文件，原来的名字单独带着
@@ -317,7 +317,7 @@ class EndToEndTest {
         }
         try {
             // 配对挂在别的线程上：accept 会阻塞测试线程，挂在本协程派发器上的 async 就没机会跑了
-            val pairing = scope.async { PeerClient.pair("127.0.0.1", peerServer.localPort, LocalConfig("乙", 1, Tokens.generate())) }
+            val pairing = scope.async { PeerClient.pair("127.0.0.1", peerServer.localPort, LocalConfig("乙", 1, AccessToken.generate())) }
             peerServer.accept().use { connection ->
                 connection.soTimeout = 10_000
                 val head = StringBuilder()
@@ -326,7 +326,7 @@ class EndToEndTest {
                 assertFalse("配对不该带 X-RemoteSync-From", head.contains("x-remotesync-from", ignoreCase = true))
                 assertFalse("配对也不该带 Authorization", head.contains("authorization:", ignoreCase = true))
                 assertTrue("配对请求头里要有 Content-Type：$head", head.contains("Content-Type:", ignoreCase = true))
-                val reply = Wire.encode(PairResponse("甲", 1, Tokens.generate()))
+                val reply = Wire.encode(PairResponse("甲", 1, AccessToken.generate()))
                 val output = connection.getOutputStream()
                 output.write(
                     ("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${reply.size}\r\n\r\n")
@@ -351,7 +351,7 @@ class EndToEndTest {
             receiveBufferSize = 1 shl 20
         }
         try {
-            val peer = sideB.peers.upsert(Peer(newId(), "抓头的对端", "127.0.0.1", peerServer.localPort, Tokens.generate()))
+            val peer = sideB.peers.upsert(Peer(newId(), "抓头的对端", "127.0.0.1", peerServer.localPort, AccessToken.generate()))
             val picked = File(sideB.root, "pending/${newId()}").apply {
                 parentFile.mkdirs()
                 writeBytes(byteArrayOf(1, 2, 3))
@@ -395,7 +395,7 @@ class EndToEndTest {
         try {
             val a = host.startServer()
             host.receiver.pairApprover = ScriptedApprover(true)
-            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, Tokens.generate()))
+            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, AccessToken.generate()))
             val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", a.port!!, accepted.token))
 
             fun picked(size: Int): File = File(sideB.root, "pending/${newId()}").apply { parentFile.mkdirs(); writeBytes(ByteArray(size)) }
@@ -449,7 +449,7 @@ class EndToEndTest {
         val sideB = Harness("乙")
         try {
             // 对端没上线时发一条，必然失败
-            val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", 1, Tokens.generate()))
+            val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", 1, AccessToken.generate()))
             val senderB = senderOf(sideB)
             senderB.sendText("等等我", peerA.id)
             val failed = sideB.messages.all.first()
@@ -458,7 +458,7 @@ class EndToEndTest {
 
             host.receiver.pairApprover = ScriptedApprover(true)
             val a = host.startServer()
-            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, Tokens.generate()))
+            val accepted = PeerClient.pair("127.0.0.1", a.port!!, LocalConfig("乙", 1, AccessToken.generate()))
             sideB.peers.update(peerA.copy(port = a.port!!, token = accepted.token))
             senderB.retry(failed.id)
             waitUntil { settled(sideB.messages, failed.id) }
@@ -479,7 +479,7 @@ class EndToEndTest {
             val serverA = hostA.startServer()
             val portA = serverA.port!!
             hostA.receiver.pairApprover = ScriptedApprover(true)
-            val accepted = PeerClient.pair("127.0.0.1", portA, LocalConfig("乙", 1, Tokens.generate()))
+            val accepted = PeerClient.pair("127.0.0.1", portA, LocalConfig("乙", 1, AccessToken.generate()))
             val peerA = sideB.peers.upsert(Peer(newId(), "甲", "127.0.0.1", portA, accepted.token))
 
             // 库里留着上次退出时的现场：两条没发完的、两条已有结果的、一条对端已被移除的
@@ -534,7 +534,7 @@ class EndToEndTest {
             host.receiver.pairApprover = null
             val pending = http(
                 "POST", "$base${Endpoint.PAIR.path}", mapOf("Content-Type" to Wire.contentType),
-                Wire.encode(PairRequest("乙", 1, Tokens.generate())),
+                Wire.encode(PairRequest("乙", 1, AccessToken.generate())),
             )
             assertEquals(409, pending.status)
             assertEquals("not_in_foreground", Wire.decode<ErrorResponse>(pending.body).error)

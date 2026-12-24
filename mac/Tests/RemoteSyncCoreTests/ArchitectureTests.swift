@@ -8,7 +8,7 @@ import Testing
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     /// 连接层的文件
-    private static let transport = ["HTTP", "HTTPServer", "HTTPClient", "RouteTable", "Endpoint", "Admission", "NetPolicy", "Tokens"]
+    private static let transport = ["HTTP", "HTTPServer", "HTTPClient", "RouteTable", "Endpoint", "Admission", "Tokens"]
 
     /// 连接层不许提任何外面的名字
     private static let outsideAllowed: [String] = []

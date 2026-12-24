@@ -1,4 +1,5 @@
 import Foundation
+import enum RemoteLinkCore.AccessToken
 import Synchronization
 import Testing
 @testable import RemoteSyncCore
@@ -19,7 +20,7 @@ struct PeerClientCacheTests {
         })
     }
 
-    private static let peer = Peer(name: "甲", host: "127.0.0.1", port: 1, token: Tokens.generate())
+    private static let peer = Peer(name: "甲", host: "127.0.0.1", port: 1, token: AccessToken.generate())
 
     @Test func theSamePeerKeepsItsClient() {
         let made = Counter()
@@ -42,7 +43,7 @@ struct PeerClientCacheTests {
         switch change {
         case .host: peer.host = "127.0.0.2"
         case .port: peer.port = 2
-        case .token: peer.token = Tokens.generate()
+        case .token: peer.token = AccessToken.generate()
         }
         cache.client(for: peer)
         #expect(made.value == 2)
@@ -52,7 +53,7 @@ struct PeerClientCacheTests {
         let made = Counter()
         let cache = cache(counting: made)
         cache.client(for: Self.peer)
-        cache.client(for: Peer(name: "乙", host: "127.0.0.1", port: 1, token: Tokens.generate()))
+        cache.client(for: Peer(name: "乙", host: "127.0.0.1", port: 1, token: AccessToken.generate()))
         #expect(made.value == 2)
     }
 }

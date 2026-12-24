@@ -1,4 +1,5 @@
 import Foundation
+import RemoteLinkCore
 
 /// 配对时替用户做决定的人。实现方负责弹确认框；界面不在前台就抛 notInForeground。
 /// [known] 是请求里的令牌对上的已有记录（SPEC §3.4）：同一台设备换了地址再来，确认框要把这件事讲清楚
@@ -45,7 +46,7 @@ public final class ReceiveService {
     public var routes: RouteTable {
         var table = RouteTable(
             authorize: { [config] token in
-                await Tokens.constantTimeEquals(Tokens.normalize(token), config.config.token)
+                await AccessToken.matches(Tokens.normalize(token), config.config.token)
             },
             failures: ProtocolError.rejections
         )
@@ -102,7 +103,7 @@ public final class ReceiveService {
         guard try await withTimeout(pairTimeout, operation: { try await approver.approve(request, from: remote, known: known) }) else {
             throw ProtocolError.declined
         }
-        var host = NetPolicy.canonicalAddress(remote.address)
+        var host = HostName.canonical(remote.address)
         var platform: String?
         if let resolver = peerResolver, let resolved = await resolver(remote.address) {
             host = resolved.host
@@ -114,7 +115,7 @@ public final class ReceiveService {
             port: request.port,
             token: request.token,
             platform: platform,
-            addresses: [NetPolicy.canonicalAddress(remote.address)]
+            addresses: [HostName.canonical(remote.address)]
         ))
         return PairResponse(deviceName: config.config.deviceName, port: config.config.port, token: config.config.token)
     }

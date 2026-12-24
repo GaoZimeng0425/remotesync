@@ -8,6 +8,7 @@ import androidx.core.content.FileProvider
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.local.remotelink.core.HostName
 import dev.local.remotesync.Graph
 import dev.local.remotesync.data.AddressInput
 import dev.local.remotesync.data.ConnectionMode
@@ -19,7 +20,6 @@ import dev.local.remotesync.data.LocalConfig
 import dev.local.remotesync.data.Message
 import dev.local.remotesync.data.MessageKind
 import dev.local.remotesync.data.MessageRemoval
-import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.PeerAlias
 import dev.local.remotesync.data.PeerRemoval
@@ -474,7 +474,7 @@ class AppViewModel(
 
     /** 本机在当前这种网上的地址，设置页提示用户对方该填什么 */
     fun ownAddresses(): List<String> =
-        networkLink.value.ownAddresses.map { Peer.bracketed(NetPolicy.canonicalAddress(it)) + ":" + settings.value.port }
+        networkLink.value.ownAddresses.map { Peer.bracketed(HostName.canonical(it)) + ":" + settings.value.port }
 
     private fun copyIntoPending(uri: Uri): PendingAttachment? = try {
         val resolver = graph.app.contentResolver

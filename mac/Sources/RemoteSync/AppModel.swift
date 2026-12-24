@@ -1,4 +1,7 @@
 import AppKit
+import enum RemoteLinkCore.AccessToken
+import struct RemoteLinkCore.LocalInterfaces
+import struct RemoteLinkHost.SystemInterfaces
 import RemoteSyncCore
 import ServiceManagement
 import Synchronization
@@ -69,9 +72,8 @@ final class AppModel {
     private(set) var linkPresence: [UUID: PeerPresence] = [:]
     /// 读本机的 Tailscale 状态。测试换成定死的，结果才不跟着真机变
     var readTailscale: () async throws -> TailscaleStatus = { try await TailscaleStatus.current() }
-    /// 读本机的网卡地址和当前默认网卡。测试换成定死的
-    var readLocalAddresses: () -> [InterfaceAddress] = LocalAddresses.systemAddresses
-    var readDefaultInterface: () -> String? = LocalAddresses.defaultInterfaceName
+    /// 读本机的网卡。测试换成定死的
+    var readInterfaces: () -> LocalInterfaces = { SystemInterfaces().read() }
     /// 侧栏状态点的刷新间隔
     var tailscalePollInterval = Duration.seconds(30)
     var isAddingPeer = false
@@ -180,8 +182,7 @@ final class AppModel {
         mode.link(
             tailscale: { [weak self] in try await self?.readTailscaleForNetworkLink() },
             lastKnown: { [weak self] in self?.tailscale },
-            addresses: { [weak self] in self?.readLocalAddresses() ?? [] },
-            defaultInterface: { [weak self] in self?.readDefaultInterface() },
+            interfaces: { [weak self] in self?.readInterfaces() ?? LocalInterfaces(entries: []) },
             lastRound: { [weak self] in self?.linkPresence ?? [:] }
         )
     }
@@ -242,7 +243,7 @@ final class AppModel {
     private func startControlServer() async {
         controlEndpointFile.delete()
         let agent = AgentServer(backend: AgentRunner(peers: peers, sender: sender), version: Self.appVersion)
-        let token = Tokens.generate()
+        let token = AccessToken.generate()
         let server = ControlServer(handler: { line in await agent.handle(line: line) }, bearer: BearerToken(token))
         do {
             let port = try await server.start()

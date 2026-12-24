@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.edit
+import dev.local.remotelink.core.AccessToken
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,7 +46,7 @@ class SettingsStore(context: Context) : LocalConfigSource {
 
     /** 旧令牌全部作废：已配对的设备必须重新配对 */
     fun regenerateToken() {
-        update { it.copy(token = Tokens.generate()) }
+        update { it.copy(token = AccessToken.generate()) }
     }
 
     fun setScreenshotsAllowed(allowed: Boolean) {
@@ -64,7 +65,7 @@ class SettingsStore(context: Context) : LocalConfigSource {
     }
 
     private fun load(): LocalConfig {
-        val token = preferences.getString(KEY_TOKEN, null) ?: Tokens.generate().also { generated ->
+        val token = preferences.getString(KEY_TOKEN, null) ?: AccessToken.generate().also { generated ->
             preferences.edit { putString(KEY_TOKEN, generated) }
         }
         return LocalConfig(

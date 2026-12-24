@@ -23,6 +23,8 @@ With Feilian, connect both devices to Feilian, then open Settings on each and se
 
 ## Build and install
 
+Both apps depend on a shared library, `remote-link`. To build from source, put its repository next to this one, in the same parent folder. `remote-link` is a private repository for now, so building from source needs access to it. The DMG on Releases does not.
+
 ### Mac
 
 You do not have to build it yourself. Every change that lands on `main` publishes a DMG to [Releases](https://github.com/GaoZimeng0425/remotesync/releases), under the release tagged `continuous`. The file is replaced on every merge. It needs macOS 15 or later on Apple silicon. The app is ad-hoc signed, so macOS blocks the first launch. Open System Settings > Privacy & Security, click Open Anyway, then open it again.

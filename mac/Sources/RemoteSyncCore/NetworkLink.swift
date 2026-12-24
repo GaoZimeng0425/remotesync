@@ -1,4 +1,6 @@
 import Foundation
+import RemoteLinkCore
+import RemoteLinkHost
 
 /// 这台设备在当前这种网上的情况。两种网各管各的，调用方只问它，不按连接方式分叉（SPEC §3.6、§5.1、§5.5）。
 /// 和 Android 的 NetworkLink.kt 同名同义；Android 读不到 tailscale status，没有设备发现、诊断和在线状态
@@ -176,26 +178,23 @@ public struct TailscaleLink: NetworkLink {
 
     /// 进配对码的是本机的 IPv4：对方扫了要能直接连
     private static func pairHost(of status: TailscaleStatus?) -> String? {
-        status?.selfDevice.addresses.first { NetPolicy.isIPAddress($0) && !$0.contains(":") }
+        status?.selfDevice.addresses.first { NetAddress($0) != nil && !$0.contains(":") }
     }
 }
 
 /// 飞连的链路。读不到飞连自己的状态，只看本机网卡；对端在不在线只有打招呼知道
 public struct FeilianLink: NetworkLink {
     /// 读本机的网卡。只在主线程上问
-    let addresses: @MainActor () -> [InterfaceAddress]
-    let defaultInterface: @MainActor () -> String?
+    let interfaces: @MainActor () -> LocalInterfaces
 
     /// 打招呼上一轮每台对端通没通（SPEC §5.5）
     let lastRound: @MainActor () -> [UUID: PeerPresence]
 
     public init(
-        addresses: @escaping @MainActor () -> [InterfaceAddress] = { LocalAddresses.systemAddresses() },
-        defaultInterface: @escaping @MainActor () -> String? = { LocalAddresses.defaultInterfaceName() },
+        interfaces: @escaping @MainActor () -> LocalInterfaces = { SystemInterfaces().read() },
         lastRound: @escaping @MainActor () -> [UUID: PeerPresence] = { [:] }
     ) {
-        self.addresses = addresses
-        self.defaultInterface = defaultInterface
+        self.interfaces = interfaces
         self.lastRound = lastRound
     }
 
@@ -217,8 +216,10 @@ public struct FeilianLink: NetworkLink {
 
     public func ownAddress() async -> String? { await MainActor.run { pairHost } }
 
+    /// 先隧道后局域网，都没有就是没连上飞连（SPEC §3.6）
     @MainActor public var pairHost: String? {
-        LocalAddresses.advertised(addresses(), defaultInterface: defaultInterface())
+        let interfaces = interfaces()
+        return (PrivateTunnelNetwork().address(on: interfaces) ?? LocalAreaNetwork().address(on: interfaces))?.description
     }
 
     @MainActor public var shownAddress: String? { pairHost }
@@ -226,43 +227,37 @@ public struct FeilianLink: NetworkLink {
     @MainActor public func presence(of peer: Peer) -> PeerPresence { lastRound()[peer.id] ?? .unknown }
 
     public func trouble(reaching host: String?) async -> String? {
-        await hasPrivateAddress() ? nil : FailureText.feilianNotConnected
+        await ownAddress() == nil ? FailureText.feilianNotConnected : nil
     }
 
     public func localSteps(for peer: Peer) async -> [ConnectionDiagnosis.Finding] {
-        guard await hasPrivateAddress() else {
+        guard await ownAddress() != nil else {
             return [.init(outcome: .failed, detail: "没有连上", verdict: FailureText.feilianNotConnected)]
         }
         return [.init(outcome: .ok, detail: "已连上"), .init(outcome: .skipped, detail: "飞连上查不到对方在不在线")]
     }
-
-    /// 一张私网地址都没有，就是没连上飞连
-    private func hasPrivateAddress() async -> Bool {
-        await MainActor.run { LocalAddresses.hasPrivate(addresses()) }
-    }
 }
 
 public extension ConnectionMode {
-    /// 这种连接方式下的链路。Tailscale 用 [tailscale] 现读状态、[lastKnown] 看上一次读到的；飞连用 [addresses] 和
-    /// [defaultInterface] 读网卡、[lastRound] 看打招呼的上一轮。默认真读系统，测试里传定死的
+    /// 这种连接方式下的链路。Tailscale 用 [tailscale] 现读状态、[lastKnown] 看上一次读到的；飞连用 [interfaces]
+    /// 读网卡、[lastRound] 看打招呼的上一轮。默认真读系统，测试里传定死的
     func link(
         tailscale: @escaping @Sendable () async throws -> TailscaleStatus? = { try await TailscaleStatus.current() },
         lastKnown: @escaping @MainActor () -> TailscaleStatus? = { nil },
-        addresses: @escaping @MainActor () -> [InterfaceAddress] = { LocalAddresses.systemAddresses() },
-        defaultInterface: @escaping @MainActor () -> String? = { LocalAddresses.defaultInterfaceName() },
+        interfaces: @escaping @MainActor () -> LocalInterfaces = { SystemInterfaces().read() },
         lastRound: @escaping @MainActor () -> [UUID: PeerPresence] = { [:] }
     ) -> any NetworkLink {
         switch self {
         case .tailscale: TailscaleLink(read: tailscale, lastKnown: lastKnown)
-        case .feilian: FeilianLink(addresses: addresses, defaultInterface: defaultInterface, lastRound: lastRound)
+        case .feilian: FeilianLink(interfaces: interfaces, lastRound: lastRound)
         }
     }
 
-    /// 这种连接方式下的网。加一种网只要加一个实现 Admission 的类型，在这里登记；不放行时回的那句话也在这里给（SPEC §3.5）
+    /// 这种连接方式下的网。网段的规则在 remote-link 里，加一种网在这里登记一行；不放行时回的那句话也在这里给（SPEC §3.5）
     var network: any Admission {
         switch self {
-        case .tailscale: TailscaleNetwork(rejection: ProtocolError.forbiddenNetwork("只接受来自 Tailscale 网络的连接"))
-        case .feilian: FeilianNetwork(rejection: ProtocolError.forbiddenNetwork("只接受来自飞连或局域网的连接"))
+        case .tailscale: NetworkAdmission(policy: TailscaleNetwork(), rejection: ProtocolError.forbiddenNetwork("只接受来自 Tailscale 网络的连接"))
+        case .feilian: NetworkAdmission(policy: PrivateTunnelNetwork(), rejection: ProtocolError.forbiddenNetwork("只接受来自飞连或局域网的连接"))
         }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import RemoteLinkCore
 
 /// 对端记的地址属于哪个渠道（SPEC §5.5「渠道图标」）
 public enum PeerChannel: Equatable, Sendable {
@@ -18,8 +19,9 @@ public enum PeerChannel: Equatable, Sendable {
     private static func of(_ raw: String) -> PeerChannel? {
         let name = raw.lowercased()
         if name.hasSuffix(".ts.net") || name.hasSuffix(".ts.net.") { return .tailscale }
-        if NetPolicy.isTailscaleAddress(raw) { return .tailscale }
-        if NetPolicy.isPrivateIPv4(raw) { return .feilian }
+        guard let address = NetAddress(raw) else { return nil }
+        if [Subnet].tailscale.covers(address) { return .tailscale }
+        if [Subnet].privateIPv4.covers(address) { return .feilian }
         return nil
     }
 }

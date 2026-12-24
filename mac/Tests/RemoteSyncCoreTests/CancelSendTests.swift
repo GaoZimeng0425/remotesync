@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import enum RemoteLinkCore.AccessToken
 import Testing
 @testable import RemoteSyncCore
 
@@ -93,7 +94,7 @@ private final class SilentPeer: @unchecked Sendable {
         let messages = MessageStore(fileURL: senderRoot.appending(path: "messages.json"))
         let peer = Peer(name: "甲", host: "127.0.0.1", port: port, token: receiver.config.config.token)
         try peers.upsert(peer)
-        try receiver.peers.upsert(Peer(name: "乙", host: "127.0.0.1", port: 1, token: Tokens.generate()))
+        try receiver.peers.upsert(Peer(name: "乙", host: "127.0.0.1", port: 1, token: AccessToken.generate()))
         return Env(
             receiver: receiver,
             server: server,
@@ -163,7 +164,7 @@ private final class SilentPeer: @unchecked Sendable {
         let silent = try SilentPeer()
         defer { silent.close() }
         // 同一地址只留一条，upsert 会把它并到已有的那条上，要用返回的那条
-        let peer = try env.peers.upsert(Peer(name: "不读的对端", host: "127.0.0.1", port: silent.port, token: Tokens.generate()))
+        let peer = try env.peers.upsert(Peer(name: "不读的对端", host: "127.0.0.1", port: silent.port, token: AccessToken.generate()))
         let id = try env.sender.sendFile(at: fileURL, to: peer.id)
 
         // 发送要先回到主线程才起得上，接连接不能把主线程挡住

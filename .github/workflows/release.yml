@@ -18,8 +18,22 @@ jobs:
   build:
     runs-on: xcode-27
     timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: remotesync
     steps:
+      # 两个仓库要并排放，mac/Package.swift 用相对路径引 remote-link。
       - uses: actions/checkout@v7
+        with:
+          path: remotesync
+
+      # remote-link 是私有的，密钥是它的只读部署密钥。
+      - uses: actions/checkout@v7
+        with:
+          repository: GaoZimeng0425/remote-link
+          ssh-key: ${{ secrets.REMOTE_LINK_DEPLOY_KEY }}
+          path: remote-link
+          persist-credentials: false
 
       - name: Select Xcode 27.2
         run: sudo xcode-select -s /Applications/Xcode_27.2.app
@@ -31,7 +45,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: RemoteSync-dmg
-          path: mac/build/RemoteSync-*.dmg
+          path: remotesync/mac/build/RemoteSync-*.dmg
           if-no-files-found: error
 
       # 只有一个滚动更新的 release，tag 是 continuous，每次合并都用新包换掉旧的。

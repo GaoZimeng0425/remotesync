@@ -1,5 +1,6 @@
 package dev.local.remotesync
 
+import dev.local.remotelink.core.AccessToken
 import dev.local.remotesync.data.AddressInput
 import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FileName
@@ -7,7 +8,6 @@ import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.Ids
 import dev.local.remotesync.data.InfoResponse
 import dev.local.remotesync.data.LocalConfig
-import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.PairResponse
 import dev.local.remotesync.data.Peer
@@ -89,7 +89,8 @@ class WireProtocolTest {
     }
 }
 
-class NetPolicyTest {
+/** 网段的规则在 remote-link 里，这里守的是每种连接方式接对了网（SPEC §3.1）。和 Mac 的 AdmittedSourcesTests 是同一组用例 */
+class AdmittedSourcesTest {
     @Test
     fun allowsTailscaleAndLoopback() {
         val allowed = listOf(
@@ -130,52 +131,16 @@ class NetPolicyTest {
         )
         for (host in rejected) assertFalse(host, ConnectionMode.Feilian.network.admits(host))
     }
-
-    @Test
-    fun canonicalAddress() {
-        val table = listOf(
-            Triple("::ffff:127.0.0.1", "127.0.0.1", "mapped loopback"),
-            Triple("::ffff:646d:7876", "100.109.120.118", "mapped tailscale"),
-            Triple("127.0.0.1", "127.0.0.1", "plain"),
-            Triple("[FD7A:115C:A1E0:0000:0000:0000:0000:0001]", "fd7a:115c:a1e0::1", "compressed lowercase"),
-            Triple(" Pad.Tail.ts.net ", "pad.tail.ts.net", "domain"),
-            Triple("fd7a:115c:a1e0:0:0:0:0:1", "fd7a:115c:a1e0::1", "full form"),
-            Triple("::ffff:7f00:1", "127.0.0.1", "hex mapped"),
-            Triple("::1", "::1", "leading zeros"),
-            Triple("0:0:0:0:0:0:0:1", "::1", "full form loopback"),
-            Triple("0:0:0:0:0:0:0:0", "::", "all zeros"),
-            Triple("fd7a:115c:a1e0:be2d:7877:0:0:0", "fd7a:115c:a1e0:be2d:7877::", "trailing zeros"),
-            Triple("1:0:0:2:0:0:3:4", "1::2:0:0:3:4", "tied runs take the first"),
-            Triple("0:0:0:0:0:ffff:127.0.0.1", "127.0.0.1", "dotted mapped without a gap"),
-            Triple("1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304", "dotted tail without a gap"),
-            Triple("127.0.0.0001", "127.0.0.1", "leading zeros in IPv4"),
-            Triple("1:0:2:3:4:5:6:7", "1:0:2:3:4:5:6:7", "single zero group is not compressed"),
-        )
-        for ((input, expected, name) in table) assertEquals(name, expected, NetPolicy.canonicalAddress(input))
-    }
-
-    @Test
-    fun sameAddressIgnoresNotation() {
-        assertTrue(NetPolicy.sameAddress("::ffff:7f00:1", "127.0.0.1"))
-        assertTrue(NetPolicy.sameAddress("fd7a:115c:a1e0:0:0:0:0:1", "[fd7a:115c:a1e0::1]"))
-        assertFalse(NetPolicy.sameAddress("127.0.0.1", "127.0.0.2"))
-        assertTrue(NetPolicy.sameAddress("Pad.ts.net", "pad.ts.net"))
-    }
 }
 
 class TokensTest {
+    /** 令牌由 remote-link 生成，要过得了线上格式这一关 */
     @Test
     fun generatedTokenIsBase64URLWithoutPadding() {
-        val token = Tokens.generate()
+        val token = AccessToken.generate()
         assertEquals(43, token.length)
         assertTrue(Tokens.looksValid(token))
         assertTrue(token.all { it.code < 0x80 && it != '+' && it != '/' && it != '=' })
-    }
-
-    @Test
-    fun tokensAreUnique() {
-        val tokens = (0 until 200).map { Tokens.generate() }.toSet()
-        assertEquals(200, tokens.size)
     }
 
     @Test
@@ -188,15 +153,6 @@ class TokensTest {
         for (token in listOf("", "short", "has space in it", "含中文的令牌含中文的令牌含中文", "a".repeat(201))) {
             assertFalse(token, Tokens.looksValid(token))
         }
-    }
-
-    @Test
-    fun constantTimeEquals() {
-        val table = listOf(
-            Triple("abc", "abc", true), Triple("abc", "abd", false), Triple("abc", "ab", false),
-            Triple("", "", true), Triple("", "a", false),
-        )
-        for ((a, b, expected) in table) assertEquals("$a / $b", expected, Tokens.constantTimeEquals(a, b))
     }
 }
 

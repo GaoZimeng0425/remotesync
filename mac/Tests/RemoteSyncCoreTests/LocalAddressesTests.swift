@@ -1,81 +1,30 @@
-import Foundation
+import RemoteLinkCore
 import Testing
 @testable import RemoteSyncCore
 
-/// 本机在当前连接方式下用哪个地址（SPEC §3.6、§5.5）。纯函数收一张表，顺序就是传入的顺序
+/// 飞连方式下对外报哪个地址（SPEC §3.6）。网卡怎么归类在 remote-link 里，这里守先后次序
 @Suite struct LocalAddressesTests {
-    private func entry(_ name: String, _ address: String) -> InterfaceAddress {
-        InterfaceAddress(name: name, address: address)
+    private func link(_ pairs: [(String, String)], defaultName: String? = nil) throws -> FeilianLink {
+        let entries = try pairs.map { LocalInterface(name: $0.0, address: try #require(NetAddress($0.1))) }
+        let interfaces = LocalInterfaces(entries: entries, defaultName: defaultName)
+        return FeilianLink(interfaces: { interfaces })
     }
 
     /// 飞连分给这台 Mac 的地址在 utun5 上，居舍的局域网地址在 en0 上（2026-12-12 实测的形状）
-    @Test func theTunnelAddressBeatsTheLanOne() {
-        let addresses = [entry("utun5", "192.168.58.204"), entry("en0", "172.28.96.235")]
-        #expect(LocalAddresses.tunnelPrivate(addresses) == "192.168.58.204")
-        #expect(LocalAddresses.lanPrivate(addresses) == "172.28.96.235")
-        #expect(LocalAddresses.advertised(addresses) == "192.168.58.204")
-        #expect(LocalAddresses.hasPrivate(addresses))
+    @Test @MainActor func theTunnelAddressBeatsTheLanOne() throws {
+        #expect(try link([("en0", "172.28.96.235"), ("utun5", "192.168.58.204")], defaultName: "en0").pairHost == "192.168.58.204")
     }
 
-    @Test func aLanAddressAloneIsAdvertised() {
-        let addresses = [entry("en0", "172.28.96.235")]
-        #expect(LocalAddresses.tunnelPrivate(addresses) == nil)
-        #expect(LocalAddresses.advertised(addresses) == "172.28.96.235")
-        #expect(LocalAddresses.hasPrivate(addresses))
+    /// 隧道上没有私网地址（Tailscale 的 100.x 不是私网）时退回局域网，默认网卡优先
+    @Test @MainActor func withoutATunnelAddressTheDefaultInterfaceIsUsed() throws {
+        let pairs = [("utun3", "100.100.1.1"), ("en5", "10.63.199.49"), ("en0", "172.28.96.60")]
+        #expect(try link(pairs, defaultName: "en0").pairHost == "172.28.96.60")
+        #expect(try link(pairs).pairHost == "10.63.199.49")
     }
 
-    /// 隧道上没有私网地址（Tailscale 的 100.x 不是私网）时退回局域网
-    @Test func aTunnelWithoutAPrivateAddressFallsBackToTheLan() {
-        let addresses = [entry("utun3", "100.100.1.1"), entry("en0", "192.168.1.2")]
-        #expect(LocalAddresses.tunnelPrivate(addresses) == nil)
-        #expect(LocalAddresses.advertised(addresses) == "192.168.1.2")
-        #expect(LocalAddresses.hasPrivate(addresses))
-    }
-
-    /// 两张隧道网卡都有私网地址时按顺序取第一张
-    @Test func theFirstTunnelPrivateAddressWins() {
-        let addresses = [entry("utun5", "10.8.8.7"), entry("utun6", "192.168.1.9")]
-        #expect(LocalAddresses.tunnelPrivate(addresses) == "10.8.8.7")
-        #expect(LocalAddresses.lanPrivate(addresses) == nil)
-        #expect(LocalAddresses.advertised(addresses) == "10.8.8.7")
-    }
-
-    @Test func loopbackAloneIsNothing() {
-        let addresses = [entry("lo0", "127.0.0.1")]
-        #expect(LocalAddresses.advertised(addresses) == nil)
-        #expect(!LocalAddresses.hasPrivate(addresses))
-    }
-
-    @Test func aTunnelPrivateAddressAloneCountsAsPrivate() {
-        let addresses = [entry("utun5", "192.168.58.204")]
-        #expect(LocalAddresses.hasPrivate(addresses))
-        #expect(LocalAddresses.advertised(addresses) == "192.168.58.204")
-    }
-
-    /// 手机上蜂窝网卡的地址（10.x）也是私网，还排在 Wi-Fi 前面：默认网卡上的私网地址优先（SPEC §3.6）
-    @Test func theDefaultInterfacesAddressBeatsTheFirstInOrder() {
-        let addresses = [entry("rmnet_data3", "10.63.199.49"), entry("wlan0", "172.28.96.60")]
-        #expect(LocalAddresses.lanPrivate(addresses, defaultInterface: "wlan0") == "172.28.96.60")
-        #expect(LocalAddresses.advertised(addresses, defaultInterface: "wlan0") == "172.28.96.60")
-        #expect(LocalAddresses.hasPrivate(addresses))
-    }
-
-    @Test func withoutADefaultInterfaceTheFirstInOrderIsAdvertised() {
-        let addresses = [entry("rmnet_data3", "10.63.199.49"), entry("wlan0", "172.28.96.60")]
-        #expect(LocalAddresses.lanPrivate(addresses, defaultInterface: nil) == "10.63.199.49")
-        #expect(LocalAddresses.advertised(addresses, defaultInterface: nil) == "10.63.199.49")
-    }
-
-    /// 默认网卡不在列表里（比如它没有私网地址）时退回按传入顺序取第一个
-    @Test func aDefaultInterfaceMissingFromTheListChangesNothing() {
-        let addresses = [entry("rmnet_data3", "10.63.199.49"), entry("wlan0", "172.28.96.60")]
-        #expect(LocalAddresses.lanPrivate(addresses, defaultInterface: "eth9") == "10.63.199.49")
-        #expect(LocalAddresses.advertised(addresses, defaultInterface: "eth9") == "10.63.199.49")
-    }
-
-    /// 默认网卡的退路排在隧道后面：隧道上有私网地址时根本轮不到它
-    @Test func theTunnelStillBeatsTheDefaultInterface() {
-        let addresses = [entry("utun5", "192.168.58.204"), entry("rmnet_data3", "10.63.199.49"), entry("wlan0", "172.28.96.60")]
-        #expect(LocalAddresses.advertised(addresses, defaultInterface: "wlan0") == "192.168.58.204")
+    @Test @MainActor func withoutAPrivateAddressItIsNotConnected() async throws {
+        let link = try link([("lo0", "127.0.0.1"), ("utun3", "100.100.1.1")])
+        #expect(link.pairHost == nil)
+        #expect(await link.trouble(reaching: nil) == FailureText.feilianNotConnected)
     }
 }

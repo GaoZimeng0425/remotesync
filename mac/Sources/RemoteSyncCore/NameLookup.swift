@@ -1,12 +1,13 @@
 import Darwin
 import Dispatch
+import RemoteLinkCore
 
 /// 域名换地址。收消息时按来源地址认对端，手填的又是域名时，发起方要把对方的 IP 一起记下
 public enum NameLookup {
     /// 系统解析器给出的全部地址，规范形式。IP 字面量不查 DNS
     public static func addresses(of host: String) async throws -> [String] {
         let name = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        if NetPolicy.isIPAddress(name) { return [NetPolicy.canonicalAddress(name)] }
+        if NetAddress(name) != nil { return [HostName.canonical(name)] }
         // getaddrinfo 会一直阻塞到有结果。放到 GCD 的队列上，别占着 Swift 并发那几个协作线程
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -29,7 +30,7 @@ public enum NameLookup {
             if getnameinfo(info.pointee.ai_addr, info.pointee.ai_addrlen, &text, socklen_t(text.count), nil, 0, NI_NUMERICHOST) == 0 {
                 let length = text.firstIndex(of: 0) ?? text.count
                 let address = String(decoding: text[..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
-                result.insert(NetPolicy.canonicalAddress(address))
+                result.insert(HostName.canonical(address))
             }
             cursor = info.pointee.ai_next
         }

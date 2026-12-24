@@ -1,5 +1,8 @@
 package dev.local.remotesync.data
 
+import dev.local.remotelink.core.PrivateTunnelNetwork
+import dev.local.remotelink.core.TailscaleNetwork
+
 /**
  * 这台设备在当前这种网上的情况：叫什么、连没连上、自己的地址、几句跟网走的提示。两种网各管各的，调用方只问它，
  * 不按连接方式分叉（SPEC §3.6、§5.1）。和 Mac 的 NetworkLink.swift 同名同义，Mac 那边多一个诊断用的 localSteps
@@ -51,9 +54,9 @@ fun ConnectionMode.link(read: () -> LinkAddresses): NetworkLink = when (this) {
     ConnectionMode.Feilian -> FeilianLink(read)
 }
 
-/** 这种连接方式下的网。加一种网只要加一个实现 Admission 的类型，在这里登记；不放行时回的那句话也在这里给（SPEC §3.5） */
+/** 这种连接方式下的网。网段的规则在 remote-link 里，加一种网在这里登记一行；不放行时回的那句话也在这里给（SPEC §3.5） */
 val ConnectionMode.network: Admission
     get() = when (this) {
-        ConnectionMode.Tailscale -> TailscaleNetwork(ProtocolError.ForbiddenNetwork("只接受来自 Tailscale 网络的连接"))
-        ConnectionMode.Feilian -> FeilianNetwork(ProtocolError.ForbiddenNetwork("只接受来自飞连或局域网的连接"))
+        ConnectionMode.Tailscale -> NetworkAdmission(TailscaleNetwork, ProtocolError.ForbiddenNetwork("只接受来自 Tailscale 网络的连接"))
+        ConnectionMode.Feilian -> NetworkAdmission(PrivateTunnelNetwork, ProtocolError.ForbiddenNetwork("只接受来自飞连或局域网的连接"))
     }

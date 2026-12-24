@@ -1,4 +1,5 @@
 import Foundation
+import RemoteLinkCore
 
 public enum MessageDirection: String, Codable, Sendable, Hashable {
     case sent
@@ -190,7 +191,7 @@ public struct LocalConfig: Codable, Sendable, Hashable {
     public init(
         deviceName: String,
         port: Int = Endpoint.defaultPort,
-        token: String = Tokens.generate(),
+        token: String = AccessToken.generate(),
         enterToSend: Bool = true,
         arrivalSoundAndBounce: Bool = true,
         connectionMode: ConnectionMode = .tailscale

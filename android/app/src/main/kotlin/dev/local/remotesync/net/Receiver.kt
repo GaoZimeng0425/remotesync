@@ -1,5 +1,7 @@
 package dev.local.remotesync.net
 
+import dev.local.remotelink.core.AccessToken
+import dev.local.remotelink.core.HostName
 import dev.local.remotesync.data.AppPaths
 import dev.local.remotesync.data.FileName
 import dev.local.remotesync.data.FetchResponse
@@ -11,7 +13,6 @@ import dev.local.remotesync.data.MessageArchive
 import dev.local.remotesync.data.MessageDirection
 import dev.local.remotesync.data.MessageKind
 import dev.local.remotesync.data.MessageState
-import dev.local.remotesync.data.NetPolicy
 import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.PairResponse
 import dev.local.remotesync.data.Peer
@@ -122,7 +123,7 @@ class Receiver(
     }
 
     fun authorize(token: String): Boolean =
-        Tokens.constantTimeEquals(Tokens.normalize(token), config.config.token)
+        AccessToken.matches(Tokens.normalize(token), config.config.token)
 
     /** 认对端（SPEC §3.1）：先认 X-RemoteSync-From 里的令牌，认不出再按来源地址。两条路都不中就是 401 */
     private fun identify(fromToken: String?, remoteAddress: String): Peer =
@@ -144,7 +145,7 @@ class Receiver(
             }
             if (!approved) throw ProtocolError.Declined
 
-            val address = NetPolicy.canonicalAddress(remoteAddress)
+            val address = HostName.canonical(remoteAddress)
             peers.upsert(
                 Peer(
                     id = newId(),

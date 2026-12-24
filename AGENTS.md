@@ -11,6 +11,7 @@ mac/             Mac 端，SwiftPM，入口见 mac/AGENTS.md
 android/         Android 端，Gradle，入口见 android/AGENTS.md
 .github/workflows/ release.yml，改动进 main 后在 GitHub 上打 Release 包、做成 DMG，发到 Releases 上 tag 为 continuous 的那一条
 .agents/skills/  pstack skill 集合（来自 github.com/cursor/plugins 的 pstack 插件 v0.15.2，MIT）
+../remote-link/  公共库，不在本仓库里，要放在旁边。地址、网段、网卡、令牌来自它，几个应用共用，口径见 design/SPEC.md §4「公共库」
 README.md        英文说明，默认版。README.zh-CN.md 是对应的中文版，两份内容对应，改一份要同步另一份
 ```
 

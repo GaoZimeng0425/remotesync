@@ -1,4 +1,5 @@
 import Foundation
+import enum RemoteLinkCore.AccessToken
 import Synchronization
 import Testing
 @testable import RemoteSyncCore
@@ -11,7 +12,7 @@ struct HTTPClientTests {
         let id: String
     }
 
-    private nonisolated static let token = Tokens.generate()
+    private nonisolated static let token = AccessToken.generate()
 
     /// 只登记三条业务无关的路由：回一个 JSON 的、回 403 的、收一个文件的
     private func serving() async throws -> (client: HTTPClient, stop: () async -> Void) {

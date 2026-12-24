@@ -1,4 +1,5 @@
 import AppKit
+import enum RemoteLinkCore.AccessToken
 import RemoteSyncCore
 import SwiftUI
 import Testing
@@ -18,8 +19,8 @@ struct RenderProbe {
         defer { try? FileManager.default.removeItem(at: scratch) }
 
         let model = AppModel(paths: AppPaths(root: scratch.appending(path: "data")))
-        let pad = try model.peers.upsert(Peer(name: "小米平板", host: "100.64.1.8", port: 57_290, token: Tokens.generate(), platform: "android"))
-        let office = try model.peers.upsert(Peer(name: "公司的 Mac", host: "mac-mini.ts.net", port: 57_290, token: Tokens.generate(), platform: "macos"))
+        let pad = try model.peers.upsert(Peer(name: "小米平板", host: "100.64.1.8", port: 57_290, token: AccessToken.generate(), platform: "android"))
+        let office = try model.peers.upsert(Peer(name: "公司的 Mac", host: "mac-mini.ts.net", port: 57_290, token: AccessToken.generate(), platform: "macos"))
 
         let minute: Int64 = 60_000
         let now = Time.nowMilliseconds()

@@ -123,7 +123,7 @@ PairCode {"app":"remotesync","kind":"pair","protocol":1,"host":"100.119.43.15","
 
 - 内容是一行 UTF-8 的 JSON 对象，不超过 512 字节。中文原样输出，不转义。未知字段忽略。
 - `app` 固定 `"remotesync"`，`kind` 固定 `"pair"`，`protocol` 是线协议版本，现在是 `1`。三个字段都必填。
-- `host`：这台设备的地址。不用 MagicDNS 名，Android 上不一定解析得了。连接方式是 Tailscale 时是它的 Tailscale IPv4。是飞连时是隧道网卡上的第一个私网 IPv4，也就是飞连分给它的地址；没有就退回当前默认网络那张网卡上的私网 IPv4，同一个局域网里用得上；读不到默认网卡时取普通网卡上第一个私网 IPv4。手机上蜂窝网络的地址也是私网地址，不能让它排在 Wi-Fi 前面。两种都没有时不显示二维码，写「这台 Mac 现在没有可用于飞连的地址。请先连上飞连，或者连上一个局域网。」。
+- `host`：这台设备的地址。不用 MagicDNS 名，Android 上不一定解析得了。连接方式是 Tailscale 时是它的 Tailscale IPv4。是飞连时是隧道网卡（名字以 `utun`、`tun`、`ppp` 开头）上的第一个私网 IPv4，也就是飞连分给它的地址；没有就退回当前默认网络那张网卡上的私网 IPv4，同一个局域网里用得上；读不到默认网卡时取普通网卡上第一个私网 IPv4。手机上蜂窝网络的地址也是私网地址，不能让它排在 Wi-Fi 前面。两种都没有时不显示二维码，写「这台 Mac 现在没有可用于飞连的地址。请先连上飞连，或者连上一个局域网。」。
 - `port`：这台设备的接收端口，1 到 65535。
 - `deviceName`：可选，只给扫描方显示，以配对响应里的为准。整行超过 512 字节时先截短它，截在字符边界上。
 - 扫描方的判定：不是 JSON 对象、`app` 或 `kind` 不对、`protocol` 不是正整数、`host` 或 `port` 缺失或不合法、超过 512 字节，都当「不是 RemoteSync 的配对码」，提示后继续扫。`protocol` 大于 `1` 提示「配对码来自更新版本的 RemoteSync，请先升级这一端」，继续扫。
@@ -135,21 +135,23 @@ PairCode {"app":"remotesync","kind":"pair","protocol":1,"host":"100.119.43.15","
 
 ```
 mac/（SwiftPM）
-  RemoteSyncCore   模型、协议编解码、存储、准入（Admission，每种网络一个类型）与鉴权、ReceiveService、HTTPServer(SwiftNIO)、HTTPClient(URLSession)、TailscaleStatus、配对二维码（PairCode、QrCode）
+  RemoteSyncCore   模型、协议编解码、存储、准入（Admission）与鉴权、ReceiveService、HTTPServer(SwiftNIO)、HTTPClient(URLSession)、TailscaleStatus、配对二维码（PairCode、QrCode）
                    给 AI 用的 MCP 入口（§4.4）：AgentServer（JSON-RPC 处理）、AgentTools（工具清单、参数解析、挑设备）、AgentRunner（应用进程里的执行者）、ControlServer（回环端点）、ControlEndpoint（control.json）、AgentForwarder（--mcp 转发进程）
   RemoteSync       SwiftUI：AppModel + 视图；--mcp 参数在这里分流给 AgentForwarder
 android/（Gradle）
-  data/            模型、协议编解码、配对二维码的解析、设置、SQLite 消息库、对端库、准入（Admission，每种网络一个类型）
+  data/            模型、协议编解码、配对二维码的解析、设置、SQLite 消息库、对端库、准入（Admission）
   net/             ReceiveServer(Ktor CIO)、HTTPClient(HttpURLConnection)、鉴权、QrDecode（相机帧解码）
   service/         ReceiveService（前台服务）、BootReceiver、通知
   ui/              Compose 界面
 ```
 
-**准入。** 接收端只认「谁能连进来」这一个接口：`Admission`（Mac 在 `RemoteSyncCore/Admission.swift`，Android 在 `data/Admission.kt`，同名同义）。现在有两种实现，各是一种网络：`TailscaleNetwork` 放行 §3.1 的 Tailscale 网段，`FeilianNetwork` 放行 IPv4 私网，回环两种都放行；不放行时回 `403 forbidden_network`，那句话不由连接层定，由选这种网的一方从构造参数传进来，RemoteSync 的话写在 `ConnectionMode.network` 里（这个登记处和挑链路的 `ConnectionMode.link` 一起放在 `NetworkLink` 里）。加一种网络只要加一个实现 `Admission` 的类型、在 `network` 里登记一行，接收端和路由不用改。
+**准入。** 接收端只认「谁能连进来」这一个接口：`Admission`（Mac 在 `RemoteSyncCore/Admission.swift`，Android 在 `data/Admission.kt`，同名同义）。网段的规则不在本仓库里，在公共库 remote-link（见「公共库」）：`TailscaleNetwork` 放行 §3.1 的 Tailscale 网段，`PrivateTunnelNetwork` 放行 IPv4 私网，回环两种都放行。`NetworkAdmission` 把其中一种网和不放行时的 `403 forbidden_network` 合成一个 `Admission`，那句话由选这种网的一方从构造参数传进来，RemoteSync 的话写在 `ConnectionMode.network` 里（这个登记处和挑链路的 `ConnectionMode.link` 一起放在 `NetworkLink` 里）。加一种网络只要在 remote-link 里加一个网的类型（已经有的直接用）、在 `network` 里登记一行，接收端和路由不用改。
+
+**公共库。** 地址的解析与比较、网段、本机网卡的读取与归类、令牌的生成与比较，来自公共库 remote-link，几个应用共用一份。它和本仓库放在同一个目录下，Mac 用 SwiftPM 的本地路径引，Android 用 Gradle 的 `includeBuild` 引。它的规则在它自己的 `SPEC.md`，两端由同一份样例对齐。RemoteSync 不用它的配对码和重连：这里的配对要对方点同意，码里不带令牌（§3.6）。
 
 **路由。** 接收端怎么收请求体、怎么分派，只看一张路由表 `RouteTable`（Mac 在 `RemoteSyncCore/RouteTable.swift`，Android 在 `net/RouteTable.kt`，同名同义）。业务把自己的端点登记进去，每条路由带着「要不要令牌」和「请求体的形状」（没有、小请求体、文件上传）。服务器在请求头阶段问表决定怎么收请求体，收完再交给表分派。分派把准入、令牌、分派、把拒绝翻成响应各做一次，处理器拿到的一定是过了关的请求；它只认「带状态码的拒绝」这一个错误接口（`HTTPRejection`、`Rejection`），不认识消息，解码在业务里。每个端点的方法、路径、要不要令牌、请求体形状只在 `Endpoint` 里写一次（§3.2）：接收端拿它登记，发送端拿它拼请求；带参数的路径写成模板，`{id}` 顶一段。加一个端点只要在 `Endpoint` 加一项、在业务里登记一条处理器、在客户端加一个请求，连接层不用改。
 
-**边界。** 连接层只认请求、来源、准入、拒绝和协议自己的词汇，搬进别的项目不用改。两端的守卫测试守着这条（Mac `ArchitectureTests`，Android `ArchitectureTest`）。守卫数的是代码里的提到：字符串和注释里出现的名字不算，字符串插值里的表达式才算。连接层的文件是 `HTTP`、`HTTPServer`、`HTTPClient`、`RouteTable`、`Endpoint`、`Admission`、`NetPolicy`、`Tokens`（Android 在 `net/` 和 `data/` 下，多一个 `ReceiveServer`），它们里面出现的名字，必须是这八个文件自己声明的，没有白名单。连接层对外只有接口和它自己的词汇，业务照着实现、把它要的东西从构造参数传进来：谁能连进来是 `Admission` 接口，不放行时回的拒绝由实现它的那种网自己带着，类型是拒绝的接口 `HTTPRejection`（Android 叫 `Rejection`）；Tailscale 和飞连这两种网也在连接层，它们只管网段。JSON 的编解码和错误信封是连接层自己的（`JSON`、`ErrorResponse`；Mac 在 `HTTP.swift`，Android 在 `net/Http.kt`），业务的消息也用这一套，业务那边的 `Wire` 只是转调。连接层自己会回的拒绝（没登记的路径、令牌不对、请求体过大、请求体有问题、处理器出了错）是 `HTTPRejections`（Android 叫 `Rejections`），路由表收着，由业务给出；RemoteSync 给的是 `ProtocolError.rejections`（Android 叫 `protocolRejections`），错误码和那句话就是 §3.5 的那几张表。监听的端口、上传写到哪个目录、此刻用哪种网、自己会回的拒绝，都从构造参数传进来，连接层的文件里没有默认的网、不出现连接方式；测试里省事用的默认值放在测试自己的辅助代码里（两端都叫 `TransportDefaults`）。连接方式本身只许出现在它的定义、两个登记处（`ConnectionMode.network` 和 `ConnectionMode.link`，都在 `NetworkLink` 里）、存它的地方和选它的界面里；其余还在按它分叉的文件列在守卫测试的欠账名单里，清掉一处删一行，名单空了就是全部收进了网络的类型。
+**边界。** 连接层只认请求、来源、准入、拒绝和协议自己的词汇，搬进别的项目不用改。两端的守卫测试守着这条（Mac `ArchitectureTests`，Android `ArchitectureTest`）。守卫数的是代码里的提到：字符串和注释里出现的名字不算，字符串插值里的表达式才算。连接层的文件是 `HTTP`、`HTTPServer`、`HTTPClient`、`RouteTable`、`Endpoint`、`Admission`、`Tokens`（Android 在 `net/` 和 `data/` 下，多一个 `ReceiveServer`），它们里面出现的名字，必须是这几个文件自己声明的，没有白名单；系统库和 remote-link 的名字不算。连接层对外只有接口和它自己的词汇，业务照着实现、把它要的东西从构造参数传进来：谁能连进来是 `Admission` 接口，不放行时回的拒绝由它自己带着，类型是拒绝的接口 `HTTPRejection`（Android 叫 `Rejection`）。JSON 的编解码和错误信封是连接层自己的（`JSON`、`ErrorResponse`；Mac 在 `HTTP.swift`，Android 在 `net/Http.kt`），业务的消息也用这一套，业务那边的 `Wire` 只是转调。连接层自己会回的拒绝（没登记的路径、令牌不对、请求体过大、请求体有问题、处理器出了错）是 `HTTPRejections`（Android 叫 `Rejections`），路由表收着，由业务给出；RemoteSync 给的是 `ProtocolError.rejections`（Android 叫 `protocolRejections`），错误码和那句话就是 §3.5 的那几张表。监听的端口、上传写到哪个目录、此刻用哪种网、自己会回的拒绝，都从构造参数传进来，连接层的文件里没有默认的网、不出现连接方式；测试里省事用的默认值放在测试自己的辅助代码里（两端都叫 `TransportDefaults`）。连接方式本身只许出现在它的定义、两个登记处（`ConnectionMode.network` 和 `ConnectionMode.link`，都在 `NetworkLink` 里）、存它的地方和选它的界面里；其余还在按它分叉的文件列在守卫测试的欠账名单里，清掉一处删一行，名单空了就是全部收进了网络的类型。
 
 **发送。** 发请求只走一个通用的客户端 `HTTPClient`（Mac 在 `RemoteSyncCore/HTTPClient.swift`，Android 在 `net/HTTPClient.kt`，同名同义）：带着对方的地址和每个请求都要带的头（两边的令牌都在里面），发 JSON、读原始字节、带进度地上传文件。它只认请求、应答和线上的错误信封，不认识 RemoteSync 的消息：2xx 以外抛 `HTTPClient.Rejected`，带着状态码和错误信封里的错误码、那句话，正文解不出信封时只有状态码；连不上、超时照底层的异常往上抛，说法由 §5.1 给。对端的地址也由它拼，IPv6 字面量带方括号。业务这边的 `PeerClient` 只管每个端点的消息，把连接层说得出的事翻成发送失败 `SendFailure`：地址拼不出来、被拒了各是一种。加一个端点是在 `Endpoint` 加一项、在 `PeerClient` 加一个请求，`HTTPClient` 不用改。地址合不合法两端判的地方不一样：Mac 上 `HTTPClient` 拼不出地址自己会说；Android 上 JDK 拼地址时带空格的主机名也照拼不误，连接层认不出来，所以发请求前验地址的那一关留在 `PeerClient`，用的是用户手填地址的同一条规则。2xx 的正文解不开时，两端都照解码错误往上抛，不另编一句话，给用户看的话由 §5.1 的兜底给。上传的取消口子两端一样：`HTTPClient.upload` 收一个 `UploadHandle`，外面只拿它取消，不碰连接；上传还没建起来就被取消，它记得住，建起来立刻停。
 

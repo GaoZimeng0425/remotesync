@@ -1,4 +1,5 @@
 import Foundation
+import enum RemoteLinkCore.AccessToken
 import Testing
 @testable import RemoteSyncCore
 
@@ -164,7 +165,7 @@ import Testing
         #expect(host.messages.messages.map(\.text) == ["带空白"])
 
         var wrongToken = peerA
-        wrongToken.token = Tokens.generate()
+        wrongToken.token = AccessToken.generate()
         try peersB.upsert(wrongToken)
         try senderB.sendText("冒充", to: peerA.id)
         let rejected = try #require(messagesB.messages.last)
@@ -185,7 +186,7 @@ import Testing
         // 对端没上线时发一条，必然失败
         let messagesB = MessageStore(fileURL: makeTempDirectory().appending(path: "m.json"))
         let peersB = PeerStore(fileURL: makeTempDirectory().appending(path: "p.json"))
-        let peerA = Peer(name: "甲", host: "127.0.0.1", port: 1, token: Tokens.generate())
+        let peerA = Peer(name: "甲", host: "127.0.0.1", port: 1, token: AccessToken.generate())
         try peersB.upsert(peerA)
         let senderB = Sender(peers: peersB, messages: messagesB, link: { TailscaleLink(read: { nil }) })
         try senderB.sendText("等等我", to: peerA.id)
@@ -213,7 +214,7 @@ import Testing
         defer { Task { await a.server.stop() } }
         let base = "http://127.0.0.1:\(a.port)"
         // /v1/info 也要认对端：回环上这条对端就是「不带头、来源地址对得上」的那条路
-        try host.peers.upsert(Peer(name: "乙", host: "127.0.0.1", port: 1, token: Tokens.generate()))
+        try host.peers.upsert(Peer(name: "乙", host: "127.0.0.1", port: 1, token: AccessToken.generate()))
 
         var info = URLRequest(url: try #require(URL(string: "\(base)/v1/info")))
         #expect(try await send(info).status == 401)
@@ -228,7 +229,7 @@ import Testing
         host.service.pairApprover = nil
         var pair = URLRequest(url: try #require(URL(string: "\(base)/v1/pair")))
         pair.httpMethod = "POST"
-        pair.httpBody = try Wire.encode(PairRequest(deviceName: "乙", port: 1, token: Tokens.generate()))
+        pair.httpBody = try Wire.encode(PairRequest(deviceName: "乙", port: 1, token: AccessToken.generate()))
         let pending = try await send(pair)
         #expect(pending.status == 409)
         #expect(try JSONDecoder().decode(ErrorResponse.self, from: pending.data).error == "not_in_foreground")

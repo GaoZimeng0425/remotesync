@@ -1,5 +1,6 @@
 package dev.local.remotesync
 
+import dev.local.remotelink.core.AccessToken
 import dev.local.remotesync.data.ConnectionMode
 import dev.local.remotesync.data.FileMeta
 import dev.local.remotesync.data.InfoResponse
@@ -14,7 +15,6 @@ import dev.local.remotesync.data.PeerStore
 import dev.local.remotesync.data.ProtocolError
 import dev.local.remotesync.data.Receipt
 import dev.local.remotesync.data.TextPayload
-import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.Wire
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.data.network
@@ -120,7 +120,7 @@ class RouterTest {
     fun pairNeedsAnApprover() = runBlocking {
         // 没有人能替用户点同意（例如界面不在前台）
         h.receiver.pairApprover = null
-        val body = Wire.encode(PairRequest("发起方", 2, Tokens.generate()))
+        val body = Wire.encode(PairRequest("发起方", 2, AccessToken.generate()))
         val response = h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = body))
         assertEquals(409, response.status)
         assertEquals("not_in_foreground", error(response))
@@ -130,8 +130,8 @@ class RouterTest {
     fun pairRejectsIncompleteRequests() = runBlocking {
         h.receiver.pairApprover = ScriptedApprover(true)
         val bad = listOf(
-            PairRequest("", 2, Tokens.generate()),
-            PairRequest("A", 70_000, Tokens.generate()),
+            PairRequest("", 2, AccessToken.generate()),
+            PairRequest("A", 70_000, AccessToken.generate()),
             PairRequest("A", 2, "太短"),
         )
         for (pair in bad) {
@@ -144,7 +144,7 @@ class RouterTest {
     @Test
     fun declinedPairingIsNotRecorded() = runBlocking {
         h.receiver.pairApprover = ScriptedApprover(false)
-        val body = Wire.encode(PairRequest("发起方", 2, Tokens.generate()))
+        val body = Wire.encode(PairRequest("发起方", 2, AccessToken.generate()))
         val response = h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = body))
         assertEquals(403, response.status)
         assertEquals("declined", error(response))
@@ -155,7 +155,7 @@ class RouterTest {
     fun acceptedPairingStoresRequesterAndReturnsOwnToken() = runBlocking {
         val approver = RecordingApprover(true)
         h.receiver.pairApprover = approver
-        val pairRequest = PairRequest("发起方", 2, Tokens.generate())
+        val pairRequest = PairRequest("发起方", 2, AccessToken.generate())
         val response = h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = Wire.encode(pairRequest)))
 
         assertEquals(200, response.status)
@@ -175,7 +175,7 @@ class RouterTest {
     fun rePairingUpdatesInsteadOfDuplicating() = runBlocking {
         h.peers.upsert(Peer(newId(), "旧名字", "100.64.1.1", 2, "old-token-0123456789-abcdefghij"))
         h.receiver.pairApprover = ScriptedApprover(true)
-        val token = Tokens.generate()
+        val token = AccessToken.generate()
         h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = Wire.encode(PairRequest("新名字", 3, token))))
         assertEquals(1, h.peers.peers.value.size)
         assertEquals("新名字", h.peers.peers.value[0].name)
@@ -283,7 +283,7 @@ class RouterTest {
         // 陌生的令牌：known 是 null，确认框里只有名字和来源地址
         val stranger = async {
             h.receiver.routes.handle(
-                request("POST", Endpoint.PAIR.path, body = Wire.encode(PairRequest("陌生人", 2, Tokens.generate())), host = "100.64.9.9"),
+                request("POST", Endpoint.PAIR.path, body = Wire.encode(PairRequest("陌生人", 2, AccessToken.generate())), host = "100.64.9.9"),
             )
         }
         waitUntil { h.pairing.pending.value != null }
@@ -295,7 +295,7 @@ class RouterTest {
     @Test
     fun pairingTimesOut() = runBlocking {
         h.receiver.pairTimeout = 50.milliseconds
-        val body = Wire.encode(PairRequest("发起方", 2, Tokens.generate()))
+        val body = Wire.encode(PairRequest("发起方", 2, AccessToken.generate()))
         val response = h.receiver.routes.handle(request("POST", Endpoint.PAIR.path, body = body))
         assertEquals(504, response.status)
         assertEquals("pair_timeout", error(response))
@@ -468,7 +468,7 @@ class RouterTest {
 }
 
 class PairingCoordinatorTest {
-    private val request = PairRequest("A", 1, Tokens.generate())
+    private val request = PairRequest("A", 1, AccessToken.generate())
 
     @Test
     fun resolveReleasesWaitingApprove() = runBlocking {

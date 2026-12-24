@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import RemoteLinkCore
 import Synchronization
 
 /// 事件循环线程上同步可读的连接方式快照，随 config 一起更新。准入在 NIO 线程上判，不碰主线程
@@ -128,7 +129,7 @@ public final class ConfigStore {
 
     /// 旧令牌全部作废：已配对的设备必须重新配对
     public func regenerateToken() throws {
-        try update { $0.token = Tokens.generate() }
+        try update { $0.token = AccessToken.generate() }
     }
 }
 
@@ -153,14 +154,14 @@ public final class PeerStore {
     /// 按连接来源认对端：来源是 IP 时按规范形式比较，对上的可能是它的地址，也可能是它登记过的任一地址
     public func peer(matchingAddress address: String) -> Peer? {
         peers.first { peer in
-            NetPolicy.sameAddress(peer.host, address)
-                || (peer.addresses ?? []).contains { NetPolicy.sameAddress($0, address) }
+            HostName.same(peer.host, address)
+                || (peer.addresses ?? []).contains { HostName.same($0, address) }
         }
     }
 
     /// 按发送方令牌头认对端（SPEC §3.1）：对端记录里的 token 是配对时对方留下的它自己的令牌
     public func peer(matchingToken token: String) -> Peer? {
-        peers.first { Tokens.constantTimeEquals($0.token, token) }
+        peers.first { AccessToken.matches($0.token, token) }
     }
 
     /// 认对端（SPEC §3.1），发消息、传文件、取截图和 /v1/info 走同一条路：先按发送方令牌头认，
@@ -168,8 +169,8 @@ public final class PeerStore {
     /// 没带头或对不上，再按来源地址认（旧版本的对端）；都对不上就是没配过对
     public func peer(senderToken: String?, from address: String) throws -> Peer {
         if let token = senderToken.map(Tokens.normalize), !token.isEmpty, let matched = peer(matchingToken: token) {
-            let known = NetPolicy.sameAddress(matched.host, address)
-                || (matched.addresses ?? []).contains { NetPolicy.sameAddress($0, address) }
+            let known = HostName.same(matched.host, address)
+                || (matched.addresses ?? []).contains { HostName.same($0, address) }
             if !known {
                 try move(id: matched.id, to: address)
                 return peers.first { $0.id == matched.id } ?? matched
@@ -183,7 +184,7 @@ public final class PeerStore {
     /// 把一条对端挪到新地址：host 换成规范形式的新地址，addresses 换成只有它
     public func move(id: UUID, to address: String) throws {
         guard let index = peers.firstIndex(where: { $0.id == id }) else { return }
-        let canonical = NetPolicy.canonicalAddress(address)
+        let canonical = HostName.canonical(address)
         peers[index].host = canonical
         peers[index].addresses = [canonical]
         try persist()
@@ -195,7 +196,7 @@ public final class PeerStore {
     @discardableResult
     public func upsert(_ peer: Peer) throws -> Peer {
         let host = Peer.normalized(peer.host)
-        if let index = peers.firstIndex(where: { Tokens.constantTimeEquals($0.token, peer.token) }) {
+        if let index = peers.firstIndex(where: { AccessToken.matches($0.token, peer.token) }) {
             let previous = peers[index]
             var merged = peer
             merged.id = previous.id
@@ -209,8 +210,8 @@ public final class PeerStore {
         if let index = peers.firstIndex(where: { existing in
             Peer.normalized(existing.host) == host
                 || (peer.addresses ?? []).contains { address in
-                    NetPolicy.sameAddress(existing.host, address)
-                        || (existing.addresses ?? []).contains { NetPolicy.sameAddress($0, address) }
+                    HostName.same(existing.host, address)
+                        || (existing.addresses ?? []).contains { HostName.same($0, address) }
                 }
         }) {
             let previous = peers[index]
@@ -220,7 +221,7 @@ public final class PeerStore {
             merged.alias = previous.alias
             // 两边知道的 IP 都留下，之后换一种地址配对也还认得
             var known = Set((previous.addresses ?? []) + (peer.addresses ?? []))
-            if NetPolicy.isIPAddress(previous.host) { known.insert(NetPolicy.canonicalAddress(previous.host)) }
+            if NetAddress(previous.host) != nil { known.insert(HostName.canonical(previous.host)) }
             merged.addresses = known.sorted()
             peers[index] = merged
             try persist()

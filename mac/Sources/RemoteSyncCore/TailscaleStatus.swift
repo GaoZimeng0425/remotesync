@@ -1,4 +1,5 @@
 import Foundation
+import RemoteLinkCore
 
 public struct TailscaleDevice: Identifiable, Sendable, Hashable {
     public var key: String
@@ -36,7 +37,7 @@ public struct TailscaleStatus: Sendable {
     /// 按 IP 找设备（配对时把来源 IP 换成 MagicDNS 名用）
     public func device(address: String) -> TailscaleDevice? {
         ([selfDevice] + peers).first { device in
-            device.addresses.contains { NetPolicy.sameAddress($0, address) }
+            device.addresses.contains { HostName.same($0, address) }
         }
     }
 
@@ -46,7 +47,7 @@ public struct TailscaleStatus: Sendable {
         let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: ".[]")).lowercased()
         return ([selfDevice] + peers).first { device in
             device.dnsName?.trimmingCharacters(in: dots).lowercased() == bare
-                || device.addresses.contains { NetPolicy.sameAddress($0, bare) }
+                || device.addresses.contains { HostName.same($0, bare) }
         }
     }
 

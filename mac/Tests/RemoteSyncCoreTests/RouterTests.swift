@@ -1,4 +1,5 @@
 import Foundation
+import enum RemoteLinkCore.AccessToken
 import Testing
 @testable import RemoteSyncCore
 
@@ -42,14 +43,14 @@ import Testing
         let h = try Harness()
         // 没有人能替用户点同意（例如界面还没起来）
         h.service.pairApprover = nil
-        let body = try Wire.encode(PairRequest(deviceName: "发起方", port: 2, token: Tokens.generate()))
+        let body = try Wire.encode(PairRequest(deviceName: "发起方", port: 2, token: AccessToken.generate()))
         let response = await h.service.routes.handle(request("POST", "/v1/pair", body: body))
         #expect(response.status == 409)
         #expect(try Wire.decode(ErrorResponse.self, from: response.body).error == "not_in_foreground")
     }
 
-    @Test(arguments: [PairRequest(deviceName: "", port: 2, token: Tokens.generate()),
-                      PairRequest(deviceName: "A", port: 70_000, token: Tokens.generate()),
+    @Test(arguments: [PairRequest(deviceName: "", port: 2, token: AccessToken.generate()),
+                      PairRequest(deviceName: "A", port: 70_000, token: AccessToken.generate()),
                       PairRequest(deviceName: "A", port: 2, token: "太短")])
     func pairRejectsIncompleteRequests(bad: PairRequest) async throws {
         let h = try Harness()
@@ -62,7 +63,7 @@ import Testing
     @Test func declinedPairingIsNotRecorded() async throws {
         let h = try Harness()
         h.service.pairApprover = ScriptedApprover(decision: false)
-        let body = try Wire.encode(PairRequest(deviceName: "发起方", port: 2, token: Tokens.generate()))
+        let body = try Wire.encode(PairRequest(deviceName: "发起方", port: 2, token: AccessToken.generate()))
         let response = await h.service.routes.handle(request("POST", "/v1/pair", body: body))
         #expect(response.status == 403)
         #expect(try Wire.decode(ErrorResponse.self, from: response.body).error == "declined")
@@ -76,7 +77,7 @@ import Testing
         h.service.peerResolver = { address in
             address == "100.64.1.1" ? .init(host: "pad.tail.ts.net", platform: "android") : nil
         }
-        let pairRequest = PairRequest(deviceName: "发起方", port: 2, token: Tokens.generate())
+        let pairRequest = PairRequest(deviceName: "发起方", port: 2, token: AccessToken.generate())
         let response = await h.service.routes.handle(request("POST", "/v1/pair", body: try Wire.encode(pairRequest)))
 
         #expect(response.status == 200)
@@ -108,7 +109,7 @@ import Testing
         let h = try Harness()
         try h.peers.upsert(Peer(name: "旧名字", host: "100.64.1.1", port: 2, token: "old-token-0123456789-abcdefghij"))
         h.service.pairApprover = ScriptedApprover(decision: true)
-        let token = Tokens.generate()
+        let token = AccessToken.generate()
         let body = try Wire.encode(PairRequest(deviceName: "新名字", port: 3, token: token))
         _ = await h.service.routes.handle(request("POST", "/v1/pair", body: body))
         #expect(h.peers.peers.count == 1)
@@ -121,7 +122,7 @@ import Testing
         h.service.pairTimeout = .milliseconds(50)
         let coordinator = PairingCoordinator()
         h.service.pairApprover = coordinator
-        let body = try Wire.encode(PairRequest(deviceName: "发起方", port: 2, token: Tokens.generate()))
+        let body = try Wire.encode(PairRequest(deviceName: "发起方", port: 2, token: AccessToken.generate()))
         let response = await h.service.routes.handle(request("POST", "/v1/pair", body: body))
         #expect(response.status == 504)
         #expect(try Wire.decode(ErrorResponse.self, from: response.body).error == "pair_timeout")
@@ -239,7 +240,7 @@ import Testing
 @Suite struct PairingCoordinatorTests {
     @Test func resolveReleasesWaitingApprove() async throws {
         let coordinator = PairingCoordinator()
-        let request = PairRequest(deviceName: "A", port: 1, token: Tokens.generate())
+        let request = PairRequest(deviceName: "A", port: 1, token: AccessToken.generate())
         let decision = Task { try await coordinator.approve(request, from: RemoteHost(address: "100.64.1.1")) }
         try await waitUntil { coordinator.pending != nil }
         #expect(coordinator.pending?.request == request)
@@ -251,7 +252,7 @@ import Testing
 
     @Test func cancellationMeansDeclined() async throws {
         let coordinator = PairingCoordinator()
-        let decision = Task { try await coordinator.approve(PairRequest(deviceName: "A", port: 1, token: Tokens.generate()), from: RemoteHost(address: "100.64.1.1")) }
+        let decision = Task { try await coordinator.approve(PairRequest(deviceName: "A", port: 1, token: AccessToken.generate()), from: RemoteHost(address: "100.64.1.1")) }
         try await waitUntil { coordinator.pending != nil }
         decision.cancel()
         #expect(try await decision.value == false)
@@ -260,7 +261,7 @@ import Testing
 
     @Test func secondConcurrentRequestIsBusy() async throws {
         let coordinator = PairingCoordinator()
-        let request = PairRequest(deviceName: "A", port: 1, token: Tokens.generate())
+        let request = PairRequest(deviceName: "A", port: 1, token: AccessToken.generate())
         let first = Task { try await coordinator.approve(request, from: RemoteHost(address: "100.64.1.1")) }
         try await waitUntil { coordinator.pending != nil }
         await #expect(throws: ProtocolError.self) {
@@ -420,7 +421,7 @@ import Testing
         h.service.pairApprover = coordinator
 
         // 先来一个陌生人：请求里的令牌对不上任何记录
-        let strangerBody = try Wire.encode(PairRequest(deviceName: "陌生人", port: 3, token: Tokens.generate()))
+        let strangerBody = try Wire.encode(PairRequest(deviceName: "陌生人", port: 3, token: AccessToken.generate()))
         let stranger = Task {
             await h.service.routes.handle(
                 request("POST", "/v1/pair", token: nil, from: "100.64.9.9", body: strangerBody)

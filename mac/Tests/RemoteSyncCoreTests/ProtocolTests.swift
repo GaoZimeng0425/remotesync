@@ -1,4 +1,5 @@
 import Foundation
+import enum RemoteLinkCore.AccessToken
 import Testing
 @testable import RemoteSyncCore
 
@@ -57,7 +58,8 @@ import Testing
     }
 }
 
-@Suite struct NetPolicyTests {
+/// 网段的规则在 remote-link 里，这里守的是每种连接方式接对了网（SPEC §3.1）
+@Suite struct AdmittedSourcesTests {
     @Test(arguments: [
         "100.109.120.118", "100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::be2d:7877",
         "127.0.0.1", "::1", "::ffff:100.109.120.118", "::ffff:646d:7876", "[fd7a:115c:a1e0::1]",
@@ -94,48 +96,15 @@ import Testing
     func feilianModeRejectsEverythingOutsideThePrivateRanges(host: String) {
         #expect(!ConnectionMode.feilian.network.admits(host))
     }
-
-    @Test(arguments: [
-        ("::ffff:127.0.0.1", "127.0.0.1"),
-        ("::ffff:646d:7876", "100.109.120.118"),
-        ("127.0.0.1", "127.0.0.1"),
-        ("[FD7A:115C:A1E0:0000:0000:0000:0000:0001]", "fd7a:115c:a1e0::1"),
-        (" Pad.Tail.ts.net ", "pad.tail.ts.net"),
-        ("fd7a:115c:a1e0:0:0:0:0:1", "fd7a:115c:a1e0::1"),
-        ("::ffff:7f00:1", "127.0.0.1"),
-        ("::1", "::1"),
-        ("0:0:0:0:0:0:0:1", "::1"),
-        ("0:0:0:0:0:0:0:0", "::"),
-        ("fd7a:115c:a1e0:be2d:7877:0:0:0", "fd7a:115c:a1e0:be2d:7877::"),
-        ("1:0:0:2:0:0:3:4", "1::2:0:0:3:4"),
-        ("0:0:0:0:0:ffff:127.0.0.1", "127.0.0.1"),
-        ("1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304"),
-        ("127.0.0.0001", "127.0.0.1"),
-        ("1:0:2:3:4:5:6:7", "1:0:2:3:4:5:6:7"),
-    ])
-    func canonicalAddress(input: String, expected: String) {
-        #expect(NetPolicy.canonicalAddress(input) == expected)
-    }
-
-    @Test func sameAddressIgnoresNotation() {
-        #expect(NetPolicy.sameAddress("::ffff:7f00:1", "127.0.0.1"))
-        #expect(NetPolicy.sameAddress("fd7a:115c:a1e0:0:0:0:0:1", "[fd7a:115c:a1e0::1]"))
-        #expect(!NetPolicy.sameAddress("127.0.0.1", "127.0.0.2"))
-        #expect(NetPolicy.sameAddress("Pad.ts.net", "pad.ts.net"))
-    }
 }
 
 @Suite struct TokensTests {
+    /// 令牌由 remote-link 生成，要过得了线上格式这一关
     @Test func generatedTokenIsBase64URLWithoutPadding() {
-        let token = Tokens.generate()
+        let token = AccessToken.generate()
         #expect(token.count == 43)
         #expect(Tokens.looksValid(token))
         #expect(token.unicodeScalars.allSatisfy { $0.isASCII && $0 != "+" && $0 != "/" && $0 != "=" })
-    }
-
-    @Test func tokensAreUnique() {
-        let tokens = Set((0 ..< 200).map { _ in Tokens.generate() })
-        #expect(tokens.count == 200)
     }
 
     @Test func normalizeStripsPastedWhitespace() {
@@ -145,11 +114,6 @@ import Testing
     @Test(arguments: ["", "short", "has space in it", "含中文的令牌含中文的令牌含中文", String(repeating: "a", count: 201)])
     func looksValidRejectsMalformed(token: String) {
         #expect(!Tokens.looksValid(token))
-    }
-
-    @Test(arguments: [("abc", "abc", true), ("abc", "abd", false), ("abc", "ab", false), ("", "", true), ("", "a", false)])
-    func constantTimeEquals(a: String, b: String, expected: Bool) {
-        #expect(Tokens.constantTimeEquals(a, b) == expected)
     }
 }
 

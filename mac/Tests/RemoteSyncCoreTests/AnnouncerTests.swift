@@ -1,4 +1,5 @@
 import Foundation
+import enum RemoteLinkCore.AccessToken
 import Synchronization
 import Testing
 @testable import RemoteSyncCore
@@ -82,7 +83,7 @@ struct AnnouncerTests {
 
     /// 飞连方式下每一轮都发，地址没变也发：状态点靠它，顺带对方每 30 秒就知道这台设备的新地址
     @Test func feilianAnnouncesEveryRoundEvenWhenTheAddressIsUnchanged() async throws {
-        let pad = Peer(name: "平板", host: "192.168.56.187", port: 1, token: Tokens.generate())
+        let pad = Peer(name: "平板", host: "192.168.56.187", port: 1, token: AccessToken.generate())
         let announcer = make(peers: [pad], probesEveryRound: { true })
         announcer.interval = .milliseconds(20)
         Stub.set { _ in Self.okReply }

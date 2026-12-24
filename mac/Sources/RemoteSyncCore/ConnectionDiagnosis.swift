@@ -1,4 +1,5 @@
 import Foundation
+import RemoteLinkCore
 
 /// 诊断一台设备能不能连上的结果（SPEC §5.5「设备连接诊断」）。只查不改
 public struct ConnectionDiagnosis: Equatable, Sendable {
@@ -121,7 +122,7 @@ public enum Diagnoser {
             }
         }
 
-        if NetPolicy.isIPAddress(peer.host) {
+        if NetAddress(peer.host) != nil {
             steps.append(.init(name: .nameLookup, outcome: .skipped, detail: "记的就是 IP"))
         } else {
             let addresses = try? await probes.lookup(peer.host)

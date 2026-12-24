@@ -23,6 +23,8 @@
 
 ## 构建与安装
 
+两端都依赖公共库 `remote-link`。自己编之前，先把它的仓库放在本仓库旁边，两个在同一个目录下。`remote-link` 现在是私有仓库，自己编要有它的访问权限。装 Releases 上的 DMG 不需要。
+
 ### Mac 端
 
 不想自己编也能装。改动一进 `main`，GitHub Actions 就打一个 DMG 发到 [Releases](https://github.com/GaoZimeng0425/remotesync/releases)，放在 tag 为 `continuous` 的那一条下面，每次合并都用新的替换。要求 macOS 15 及以上，Apple 芯片。应用是 ad-hoc 签名的，第一次打开会被系统拦下，到「系统设置」的「隐私与安全性」里点「仍要打开」，再开一次。

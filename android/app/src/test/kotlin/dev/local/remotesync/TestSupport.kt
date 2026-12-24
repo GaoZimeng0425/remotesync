@@ -1,5 +1,6 @@
 package dev.local.remotesync
 
+import dev.local.remotelink.core.AccessToken
 import dev.local.remotesync.data.Admission
 import dev.local.remotesync.data.AppPaths
 import dev.local.remotesync.data.ConnectionMode
@@ -15,7 +16,6 @@ import dev.local.remotesync.data.PairRequest
 import dev.local.remotesync.data.Peer
 import dev.local.remotesync.data.PeerStore
 import dev.local.remotesync.data.ProtocolError
-import dev.local.remotesync.data.Tokens
 import dev.local.remotesync.data.newId
 import dev.local.remotesync.data.network
 import dev.local.remotesync.net.PairApprover
@@ -51,10 +51,10 @@ val nobody: Admission = object : Admission {
 }
 
 /** 本机既在 Tailscale 网段里，也有可用于飞连的私网地址。只关心「连着」的用例拿它当链路读到的网卡 */
-val connectedLinks = LinkAddresses(tunnelPrivate = null, lanPrivate = "192.168.58.204", hasPrivate = true, tailscale = listOf("100.64.1.8"))
+val connectedLinks = LinkAddresses(advertised = "192.168.58.204", tailscale = listOf("100.64.1.8"))
 
 /** 哪种网都不在：没有 Tailscale 网段的地址，也没有私网地址 */
-val disconnectedLinks = LinkAddresses(tunnelPrivate = null, lanPrivate = null, hasPrivate = false, tailscale = emptyList())
+val disconnectedLinks = LinkAddresses(advertised = null, tailscale = emptyList())
 
 /** 与 SQLite 版语义一致：同一个 id 只留一条 */
 open class MemoryArchive : MessageArchive {
@@ -104,7 +104,7 @@ open class MemoryArchive : MessageArchive {
 }
 
 class FakeConfig(deviceName: String = "接收方", port: Int = LocalConfig.DEFAULT_PORT) : LocalConfigSource {
-    override var config = LocalConfig(deviceName, port, Tokens.generate())
+    override var config = LocalConfig(deviceName, port, AccessToken.generate())
 }
 
 /** 一个接收方：隔离的数据目录、真实的业务逻辑，需要时再起真实的 Ktor 服务端 */

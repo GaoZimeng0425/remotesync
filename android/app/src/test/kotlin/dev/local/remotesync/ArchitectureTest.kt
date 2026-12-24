@@ -22,8 +22,7 @@ class ArchitectureTest {
 
     /** 连接层的文件 */
     private val transport = listOf(
-        "net/Http", "net/RouteTable", "net/ReceiveServer", "net/HTTPClient", "net/Endpoint", "data/Admission", "data/NetPolicy",
-        "data/Tokens",
+        "net/Http", "net/RouteTable", "net/ReceiveServer", "net/HTTPClient", "net/Endpoint", "data/Admission", "data/Tokens",
     )
 
     /** 连接层不许提任何外面的名字 */
