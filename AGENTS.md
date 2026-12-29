@@ -52,3 +52,9 @@ README.md        英文说明，默认版。README.zh-CN.md 是对应的中文�
 ## 验证口径
 
 每一端改完都要跑到绿才算完。具体命令在各端的 `AGENTS.md` 里。跨端改动还要做一次真机联调，步骤见 `README.zh-CN.md` 的「联调验收」。
+
+## 共用工具包 `.kit/`
+
+- 签名、装机、提交检查和 AI 护栏来自 `macos-playbook/kit`,各 Mac 项目共用。不在这里手改,用那边的 `kit.sh sync` 更新;本项目的差异写在 `kit.conf`。
+- 签名只走 `.kit/sign.sh`,装机只走 `.kit/install-app.sh`:统一的苹果开发证书,签名失败就停,不换别的证书。
+- 发给别人的 DMG(CI,或只加 `--dmg` 不装机)仍是 ad-hoc 签名。

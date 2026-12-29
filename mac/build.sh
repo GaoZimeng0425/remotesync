@@ -5,9 +5,8 @@
 #   zsh mac/build.sh --install   构建并装进 /Applications，然后拉起
 #   zsh mac/build.sh --release --dmg       再做成 DMG，产物在 mac/build/RemoteSync-<版本>.dmg
 #   zsh mac/build.sh --release --install   参数可以同时给
-# 签名默认 ad-hoc，每次重建系统都会把它当新应用，「文稿」等文件夹的访问授权要重新点。
-# 想跨构建保留授权，先建一个稳定的自签身份，再用 REMOTESYNC_SIGNING_IDENTITY=<身份名> 调用；
-# 指定的身份解析不到时直接失败，不悄悄回退 ad-hoc。
+# 本机安装用统一的苹果开发证书（.kit/sign.sh），重装后系统授权不丢；没有有效证书就停。
+# 给别人用的包（CI，或只做 DMG 不安装）用 ad-hoc：开发证书里带着个人邮箱，对别人的机器也没有用。
 set -euo pipefail
 MAC="$(cd "$(dirname "$0")" && pwd)"
 APP=RemoteSync
@@ -22,13 +21,9 @@ for arg in "$@"; do
     *) echo "用法: zsh mac/build.sh [--release] [--install] [--dmg]" >&2; exit 2 ;;
     esac
 done
-IDENTITY="${REMOTESYNC_SIGNING_IDENTITY:--}"
-
-if [ "$IDENTITY" != "-" ]; then
-  probe=$(mktemp) && printf 'probe' > "$probe"
-  codesign -f -s "$IDENTITY" "$probe" >/dev/null 2>&1 || { echo "签名身份 '$IDENTITY' 解析不到" >&2; rm -f "$probe"; exit 1 }
-  rm -f "$probe"
-fi
+KIT="$MAC/../.kit"
+if [ -n "${CI:-}" ] || { [ "$DMG" = 1 ] && [ "$INSTALL" = 0 ]; }; then export KIT_SIGN_IDENTITY=-; fi
+sh "$KIT/sign.sh" check
 
 # SwiftPM 默认的构建系统把可执行文件分两步出：先编成 .o，再单独链接一次。
 # 只链接的那一步拿不到 SDK 版本，二进制头里就把最低系统版本填进了 SDK 字段；
@@ -56,9 +51,8 @@ echo "② 组包…"
 mkdir -p "$MAC/build"
 OUT="$(zsh "$MAC/scripts/assemble-app.sh" "$BIN" "$MAC/Resources/Info.plist" "$MAC/build/$APP.app")"
 
-echo "③ 签名（$IDENTITY）…"
-codesign --force --sign "$IDENTITY" "$OUT"
-codesign --verify --strict "$OUT"
+echo "③ 签名…"
+sh "$KIT/sign.sh" sign "$OUT"
 
 if [ "$DMG" = 1 ]; then
   echo "做成 DMG…"
@@ -68,11 +62,7 @@ fi
 
 if [ "$INSTALL" = 1 ]; then
   echo "④ 安装到 /Applications…"
-  osascript -e "tell application id \"dev.local.remotesync\" to quit" 2>/dev/null || true
-  sleep 1
-  rm -rf "/Applications/$APP.app"
-  cp -R "$OUT" "/Applications/$APP.app"
-  open "/Applications/$APP.app"
+  sh "$KIT/install-app.sh" "$OUT"
 fi
 echo "完成：$OUT"
 if [ "$DMG" = 1 ]; then
