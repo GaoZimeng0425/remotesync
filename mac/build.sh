@@ -23,7 +23,7 @@ for arg in "$@"; do
 done
 KIT="$MAC/../.kit"
 if [ -n "${CI:-}" ] || { [ "$DMG" = 1 ] && [ "$INSTALL" = 0 ]; }; then export KIT_SIGN_IDENTITY=-; fi
-sh "$KIT/sign.sh" check
+if [ "$INSTALL" = 1 ]; then sh "$KIT/sign.sh" check "$APP"; else sh "$KIT/sign.sh" check; fi
 
 # SwiftPM 默认的构建系统把可执行文件分两步出：先编成 .o，再单独链接一次。
 # 只链接的那一步拿不到 SDK 版本，二进制头里就把最低系统版本填进了 SDK 字段；
