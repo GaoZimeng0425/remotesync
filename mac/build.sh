@@ -22,7 +22,7 @@ for arg in "$@"; do
     esac
 done
 KIT="$MAC/../.kit"
-if [ -n "${CI:-}" ] || { [ "$DMG" = 1 ] && [ "$INSTALL" = 0 ]; }; then export KIT_SIGN_IDENTITY=-; fi
+if [ "$INSTALL" = 0 ] && { [ -n "${CI:-}" ] || [ "$DMG" = 1 ]; }; then export KIT_SIGN_IDENTITY=-; fi
 if [ "$INSTALL" = 1 ]; then sh "$KIT/sign.sh" check "$APP"; else sh "$KIT/sign.sh" check; fi
 
 # SwiftPM 默认的构建系统把可执行文件分两步出：先编成 .o，再单独链接一次。
