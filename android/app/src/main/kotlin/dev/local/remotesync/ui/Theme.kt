@@ -61,9 +61,8 @@ object Palette {
     /** 确认框开在自己的窗口里，背后没有模糊可借，底要够实，浅色的气泡才透不上来 */
     val glassDialog = listOf(Color(0xE6000000), Color(0x0FFFFFFF))
     val glassPill = listOf(Color(0x14FFFFFF))
-    val glassBar = listOf(Color(0x73000000), Color(0x0FFFFFFF))
 
-    /** 磨砂玻璃条模糊底下内容时再叠的颜色，和 glassBar 对应 */
+    /** 磨砂玻璃条模糊底下内容时再叠的颜色 */
     val frostedTints = listOf(HazeTint(Color(0x73000000)), HazeTint(Color(0x0FFFFFFF)))
 
     /** 玻璃的高光：一道自上而下由亮转暗的描边。斜着走的话，很宽的输入框顶边会两头亮、中间暗 */
@@ -223,6 +222,7 @@ object Metrics {
     val composerShape = RoundedCornerShape(24.dp)
     /** 磨砂玻璃条的模糊半径 */
     val frostedBlur: Dp = 24.dp
+    val frostedFade: Dp = 16.dp
     val composerKeySize: Dp = 38.dp
     val smallIconSize: Dp = 24.dp
 

@@ -2,7 +2,6 @@ package dev.local.remotesync.ui
 
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
-import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -74,6 +73,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeEffect
@@ -105,29 +108,42 @@ fun Modifier.glass(shape: Shape, layers: List<Color> = Palette.glassCard): Modif
 /** 玻璃胶囊材质。后面接 clickable 时按压反馈裁进胶囊 */
 fun Modifier.pillGlass(): Modifier = glass(CircleShape, Palette.glassPill)
 
+/** 蒙版：整块不透明，最下面 [height] 像素渐变到透明。模糊半径不变，开销可以忽略 */
+private data class BottomFade(val height: Float) : ShaderBrush() {
+    override fun createShader(size: Size): Shader =
+        LinearGradientShader(
+            from = Offset(0f, size.height - height),
+            to = Offset(0f, size.height),
+            colors = listOf(Color.Black, Color.Transparent),
+        )
+}
+
 /**
- * 磨砂玻璃：模糊它下面滚过的内容。真的模糊要 Android 12，更早的系统上只剩半透明的底。
+ * 磨砂玻璃：模糊它下面滚过的内容。Android 11 及以下走 Haze 的 RenderScript 实现（实验性，画面会晚一两帧）。
  * 调用方把它挂在 [GlassScreen] 给的顶栏或底栏上，底下模糊的是整页的光晕和内容。
  * 整条通栏的不描高光，描了四边会像两道分割线；浮在内容上的胶囊才描。
+ * 通栏只用作顶栏：下沿多出一段 [Metrics.frostedFade] 渐隐，字压在渐隐之上。
  */
-fun Modifier.frosted(state: HazeState, shape: Shape = RectangleShape, highlight: Boolean = false): Modifier =
-    clip(shape)
-        .then(
-            if (Build.VERSION.SDK_INT >= 31) {
-                Modifier.hazeEffect(
-                    state,
-                    HazeStyle(
-                        backgroundColor = Palette.background,
-                        tints = Palette.frostedTints,
-                        blurRadius = Metrics.frostedBlur,
-                        noiseFactor = 0f,
-                    ),
-                )
-            } else {
-                Modifier.glassFill(Palette.glassBar)
-            },
-        )
+@Composable
+fun Modifier.frosted(state: HazeState, shape: Shape = RectangleShape, highlight: Boolean = false): Modifier {
+    val fade = with(LocalDensity.current) { Metrics.frostedFade.toPx() }
+    return clip(shape)
+        .hazeEffect(
+            state,
+            HazeStyle(
+                backgroundColor = Palette.background,
+                tints = Palette.frostedTints,
+                blurRadius = Metrics.frostedBlur,
+                noiseFactor = 0f,
+            ),
+        ) {
+            // Android 11 及以下 Haze 默认只盖一层半透明底，开了才用 RenderScript 真模糊
+            blurEnabled = true
+            if (shape == RectangleShape) mask = BottomFade(fade)
+        }
+        .then(if (shape == RectangleShape) Modifier.padding(bottom = Metrics.frostedFade) else Modifier)
         .then(if (highlight) Modifier.border(1.dp, Palette.glassHighlight, shape) else Modifier)
+}
 
 /**
  * 页面底：纯黑上两团很淡的冷色光晕，靛蓝偏窗口左上，青在窗口右下。不动。
